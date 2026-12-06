@@ -268,11 +268,13 @@ object ItemDatabase {
         )
     }
 
-    private val items: List<ItemDef> = baseItems + cropGeneratedItems + treeGeneratedItems + ExplorationCatalog.items
+    private val items: List<ItemDef> = baseItems + cropGeneratedItems + treeGeneratedItems + ExplorationCatalog.items + RanchAndFishCatalog.items
     private val byId: Map<String, ItemDef> = items.associateBy { it.id }
 
     fun get(id: String): ItemDef? = byId[id]
     fun all(): List<ItemDef> = items
+
+    fun ranchShopItems(): List<ItemDef> = RanchAndFishCatalog.ranchShopIds.mapNotNull { get(it) }
 
     fun marketItems(seasonFilter: Season? = null): List<ItemDef> {
         val seeds = CropCatalog.crops
@@ -292,6 +294,9 @@ object ItemDatabase {
             get("campfire_kit"),
             get("camping_tent"),
             get("medkit"),
+            get("rod_bamboo"),
+            get("fish_bait"),
+            get("hay"),
         )
         return seeds + saplings + supplies
     }
@@ -309,7 +314,7 @@ object ItemDatabase {
         CraftingRecipe("craft_watermelon_juice", "watermelon_juice", 1, mapOf("crop_watermelon" to 1), true, "Chilled juice (+60 Thirst, +30 Stamina, -6°C cooling)."),
         CraftingRecipe("craft_pumpkin_pie", "pumpkin_pie", 1, mapOf("crop_pumpkin" to 1, "crop_wheat" to 1), true, "+80 Hunger, +50 HP/Stamina & +15% Mining speed buff!"),
         CraftingRecipe("craft_herbal_tea", "herbal_tea", 1, mapOf("medicinal_herb" to 1, "wild_flower" to 1), true, "+30 Thirst, +10°C Winter warmth & cures sickness."),
-    ) + ExplorationCatalog.recipes
+    ) + ExplorationCatalog.recipes + RanchAndFishCatalog.recipes
 
     fun starterSlots(totalSlots: Int = 30): List<InventorySlot> {
         val base = MutableList(totalSlots) { InventorySlot(slotIndex = it) }

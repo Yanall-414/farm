@@ -69,6 +69,25 @@ function validWorldProgressPayload(uid, ts, overrides = {}) {
   };
 }
 
+function validLivestockPayload(uid, ts, overrides = {}) {
+  return {
+    userId: uid,
+    coopTier: 1,
+    barnTier: 2,
+    siloBuilt: true,
+    siloHay: 42,
+    animals: [
+      { id: "anim_chicken_1", species: "CHICKEN", name: "Cluck", ageDays: 4, daysSinceProduce: 0, hearts: 3, fedToday: true, pettedToday: true, productReady: true, largeProduct: false, x: -12.0, z: -13.5, yawDeg: 45.0 },
+    ],
+    machines: [
+      { nodeId: "keg_1", machineKind: "KEG", inputItemId: "starfruit", outputItemId: "starfruit_wine", outputQty: 1, startTotalGameMinutes: 400.0, durationGameMinutes: 5760.0, repeatable: false },
+    ],
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -97,6 +116,11 @@ test("Unauthenticated user cannot read or write any TerraVale save or world_prog
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").collection("chunks").doc("world_progress").set(
       validWorldProgressPayload(ALICE_UID, ts)
+    )
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").collection("chunks").doc("livestock").set(
+      validLivestockPayload(ALICE_UID, ts)
     )
   );
 });
@@ -132,31 +156,45 @@ test("Authenticated owner can create & update Step 3 zones, cavern floors, world
     updatedAt: created,
   }));
   await assertSucceeds(wpRef.set(validWorldProgressPayload(ALICE_UID, created)));
+  const lsRef = primaryRef.collection("chunks").doc("livestock");
+  await assertSucceeds(lsRef.set(validLivestockPayload(ALICE_UID, created)));
 
   await assertSucceeds(primaryRef.update({ activeZone: "NORTHERN_PEAKS", cavernFloor: 0, updatedAt: updated }));
   await assertSucceeds(wpRef.update({ unlockedElevatorFloor: 55, armorTier: 3, updatedAt: updated }));
+  await assertSucceeds(lsRef.update({ coopTier: 2, siloHay: 120, updatedAt: updated }));
 
-  // Reject out-of-bounds cavern floor (> 60), invalid zone, invalid armorTier (> 3), or ghost fields
+  // Reject out-of-bounds cavern floor (> 60), invalid zone, invalid armorTier (> 3), livestock bounds, or ghost fields
   await assertFails(primaryRef.update({ cavernFloor: 99, updatedAt: updated }));
   await assertFails(primaryRef.update({ activeZone: "MOON_BASE", updatedAt: updated }));
   await assertFails(wpRef.update({ armorTier: 9, updatedAt: updated }));
   await assertFails(wpRef.update({ unlockedElevatorFloor: 75, updatedAt: updated }));
   await assertFails(wpRef.update({ godMode: true, updatedAt: updated }));
+  await assertFails(lsRef.update({ coopTier: 9, updatedAt: updated }));
+  await assertFails(lsRef.update({ siloHay: 999, updatedAt: updated }));
+  await assertFails(lsRef.update({ freeAnimals: true, updatedAt: updated }));
 });
 
-test("Cross-user isolation blocks reading or mutating another player's world_progress", async () => {
+test("Cross-user isolation blocks reading or mutating another player's world_progress and livestock", async () => {
   const created = new Date(Date.now() - 5000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const pRef = ctx.firestore().collection("users").doc(BOB_UID).collection("saves").doc("primary");
     await pRef.set(validPrimarySavePayload(BOB_UID, created));
     await pRef.collection("chunks").doc("world_progress").set(validWorldProgressPayload(BOB_UID, created));
+    await pRef.collection("chunks").doc("livestock").set(validLivestockPayload(BOB_UID, created));
   });
 
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("world_progress").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("livestock").get());
   await assertFails(
     aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("world_progress").update({
       armorTier: 3,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("livestock").update({
+      siloHay: 0,
       updatedAt: new Date(Date.now() - 1000),
     })
   );

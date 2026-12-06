@@ -249,6 +249,15 @@ private fun TerraValeGameScreen(currentUserId: String) {
                         onStartToolUpgrade = { tool -> viewModel.startToolUpgrade(tool) },
                         onStartSmelt = { recipeId -> viewModel.startSmelt(recipeId) },
                         onCollectSmelt = { nodeId -> viewModel.collectSmelt(nodeId) },
+                        onTickFishing = { dt -> viewModel.tickFishing(dt) },
+                        onSetFishingReeling = { held -> viewModel.setFishingReeling(held) },
+                        onBuildOrUpgradeRanch = { kind -> viewModel.buildOrUpgradeRanch(kind) },
+                        onBuyAnimal = { sp -> viewModel.buyAnimal(sp) },
+                        onDepositHay = { viewModel.depositHayToSilo() },
+                        onFeedAllAnimals = { viewModel.feedAllAnimals() },
+                        onInteractAnimal = { id -> viewModel.interactAnimal(id) },
+                        onStartMachine = { nid, iid -> viewModel.startMachineJob(nid, iid) },
+                        onCollectMachine = { nid -> viewModel.collectMachineJob(nid) },
                     )
                 }
             }

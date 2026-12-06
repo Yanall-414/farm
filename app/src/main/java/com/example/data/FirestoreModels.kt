@@ -74,3 +74,18 @@ data class WorldProgressChunkDoc(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class LivestockChunkDoc(
+    val userId: String = "",
+    val coopTier: Long = 0L,
+    val barnTier: Long = 0L,
+    val siloBuilt: Boolean = false,
+    val siloHay: Long = 0L,
+    val animals: List<Map<String, Any>> = emptyList(),
+    val machines: List<Map<String, Any>> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+

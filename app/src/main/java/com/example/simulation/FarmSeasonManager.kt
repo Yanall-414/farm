@@ -1,7 +1,9 @@
 package com.example.simulation
 
+import com.example.domain.ArtisanMachineJob
 import com.example.domain.CropCatalog
 import com.example.domain.CropQuality
+import com.example.domain.FarmAnimalState
 import com.example.domain.FarmTileState
 import com.example.domain.FertilizerType
 import com.example.domain.FruitTreeState
@@ -16,6 +18,9 @@ data class OvernightFarmResult(
     val farmTiles: Map<String, FarmTileState>,
     val fruitTrees: List<FruitTreeState>,
     val worldNodes: List<WorldNode>,
+    val machineJobs: List<ArtisanMachineJob> = emptyList(),
+    val animals: List<FarmAnimalState> = emptyList(),
+    val siloHay: Int = 0,
     val riverIceBroken: Boolean,
     val snowCoverAmount: Float,
     val extraBanner: String? = null,
@@ -29,6 +34,9 @@ class FarmSeasonManager {
         tiles: Map<String, FarmTileState>,
         trees: List<FruitTreeState>,
         nodes: List<WorldNode>,
+        machineJobs: List<ArtisanMachineJob> = emptyList(),
+        animals: List<FarmAnimalState> = emptyList(),
+        siloHay: Int = 0,
     ): OvernightFarmResult {
         val isWinter = nextTime.season == Season.WINTER
         val isAutoWater = nextTime.weather.autoWaters
@@ -134,14 +142,34 @@ class FarmSeasonManager {
         }
 
         workingNodes = refreshSeasonalForaging(workingNodes, nextTime.season)
+        val invMgr = InventoryManager()
+        val (nextJobs, machineBanner) = MachineManager(invMgr).applySprinklersAndScarecrows(
+            tiles = nextTiles,
+            nodes = workingNodes,
+            machineJobs = machineJobs,
+            nextSeason = nextTime.season,
+            nextWeather = nextTime.weather,
+            nowTotalGameMinutes = nextTime.totalGameMinutes,
+            rng = rng,
+        )
+        val (nextAnimals, nextHay, animalBanner) = LivestockManager(invMgr).processOvernight(
+            animals = animals,
+            siloHay = siloHay,
+            nextSeason = nextTime.season,
+            nextWeather = nextTime.weather,
+        )
+        val finalBanner = listOfNotNull(extraBanner, machineBanner, animalBanner).joinToString(" • ").ifBlank { null }
 
         return OvernightFarmResult(
             farmTiles = nextTiles,
             fruitTrees = nextTrees,
             worldNodes = workingNodes,
+            machineJobs = nextJobs,
+            animals = nextAnimals,
+            siloHay = nextHay,
             riverIceBroken = false,
             snowCoverAmount = snowCover,
-            extraBanner = extraBanner,
+            extraBanner = finalBanner,
         )
     }
 

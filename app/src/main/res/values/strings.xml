@@ -45,6 +45,10 @@
     <string name="smithy_title">Garrick\'s Willow Town Smithy</string>
     <string name="elevator_title">Deep Cavern Mine Elevator</string>
     <string name="smelter_title">Stone Smelter Furnace</string>
+    <string name="ranch_title">Homestead Ranch &amp; Tackle</string>
+    <string name="fishing_title">Reel In Catch</string>
+    <string name="machine_title">Artisan Processor</string>
+    <string name="hud_ranch">Ranch</string>
     <string name="sleep_title">Rest &amp; Save Progress</string>
     <string name="close">Close</string>
 </resources>

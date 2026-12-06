@@ -36,6 +36,9 @@ class CavernManager(
 
         // Exit ladder back to Northern Peaks
         nodes += WorldNode("cave_exit_$f", NodeKind.PORTAL_GATE, 0f, -13.5f, 999, 999, portalTarget = "NORTHERN_PEAKS")
+        if (f == 1 || f % 5 == 0) {
+            nodes += WorldNode("cave_pool_$f", NodeKind.FISHING_SPOT, 8.5f, -7.5f, 999, 999, 1.0f, portalTarget = "CAVERN_POOL")
+        }
 
         val rockCount = 14 + rng.nextInt(5)
         for (i in 0 until rockCount) {
@@ -147,9 +150,14 @@ class CavernManager(
             }
             val (nextSlots, _) = inventoryManager.removeItem(snap.slots, "arrow", 1)
             val lockMon = snap.activeMonsters.firstOrNull { it.isAlive && it.id == snap.lockOnTargetId }
-            val aimYawRad = if (lockMon != null) {
-                atan2((lockMon.x - snap.playerX).toDouble(), (lockMon.z - snap.playerZ).toDouble())
-            } else Math.toRadians(snap.playerYawDeg.toDouble())
+            val nearestWild = if (lockMon == null && snap.wildlife.any { it.isAlive }) {
+                snap.wildlife.filter { it.isAlive && snap.distanceTo(it.x, it.z) <= 14f }.minByOrNull { snap.distanceTo(it.x, it.z) }
+            } else null
+            val aimYawRad = when {
+                lockMon != null -> atan2((lockMon.x - snap.playerX).toDouble(), (lockMon.z - snap.playerZ).toDouble())
+                nearestWild != null -> atan2((nearestWild.x - snap.playerX).toDouble(), (nearestWild.z - snap.playerZ).toDouble())
+                else -> Math.toRadians(snap.playerYawDeg.toDouble())
+            }
             val spd = 16.5f
             val dmg = Random.nextInt(def.weaponMinDmg, def.weaponMaxDmg + 1)
             val arrow = ProjectileArrow(
@@ -236,11 +244,12 @@ class CavernManager(
         val playerDamageTaken: Float,
         val popups: List<WorldPopupEffect>,
         val hitCue: Triple<AudioCue, Float, Float>?,
+        val wildlife: List<com.example.domain.WildCreatureEntity> = emptyList(),
     )
 
     fun tickCombatAndProjectiles(snap: GameStateSnapshot, dtSec: Float): CombatTickResult {
         if (snap.activeZone != ZoneId.CAVERN) {
-            return CombatTickResult(snap.activeMonsters, emptyList(), snap.cavernNodes, snap.slots, 0f, emptyList(), null)
+            return CombatTickResult(snap.activeMonsters, emptyList(), snap.cavernNodes, snap.slots, 0f, emptyList(), null, snap.wildlife)
         }
         var workingSlots = snap.slots
         var workingNodes = snap.cavernNodes

@@ -3,6 +3,7 @@ package com.example.simulation
 import com.example.domain.ContextualAction
 import com.example.domain.GameStateSnapshot
 import com.example.domain.ItemCategory
+import com.example.domain.MachineKind
 import com.example.domain.NodeKind
 import com.example.domain.Season
 import com.example.domain.ToolType
@@ -10,6 +11,18 @@ import com.example.domain.ZoneId
 import kotlin.math.abs
 
 object ContextualActionResolver {
+
+    private val machineNodeKinds = setOf(
+        NodeKind.CHARCOAL_KILN, NodeKind.RAIN_COLLECTOR, NodeKind.KEG,
+        NodeKind.PRESERVES_JAR, NodeKind.CHEESE_PRESS, NodeKind.MAYO_MACHINE,
+        NodeKind.LOOM, NodeKind.OIL_MAKER, NodeKind.CRYSTALARIUM,
+    )
+
+    private val placeableTechIds = setOf(
+        "sprinkler_basic", "sprinkler_quality", "sprinkler_iridium", "scarecrow",
+        "snare_trap", "charcoal_kiln", "rain_collector", "keg", "preserves_jar",
+        "cheese_press", "mayo_machine", "loom", "oil_maker", "crystalarium",
+    )
 
     fun resolve(snap: GameStateSnapshot): ContextualAction {
         val def = snap.selectedItemDef
@@ -37,6 +50,14 @@ object ContextualActionResolver {
             return ContextualAction("Sleep (Tent)", true, "SLEEP_TENT", it.id)
         }
         nodes.firstOrNull {
+            it.isActive && it.kind in setOf(NodeKind.RANCH_SIGN, NodeKind.COOP_BUILDING, NodeKind.BARN_BUILDING, NodeKind.SILO_BUILDING) &&
+                dist(it.x, it.z) <= if (it.kind == NodeKind.BARN_BUILDING) 4.8f else 3.4f
+        }?.let { return ContextualAction("Ranch & Livestock", true, "OPEN_LIVESTOCK") }
+
+        nodes.firstOrNull { it.isActive && it.kind == NodeKind.SNARE_TRAP && it.batteryReady && dist(it.x, it.z) <= 2.4f }?.let {
+            return ContextualAction("Collect Snare", true, "COLLECT_SNARE", it.id)
+        }
+        nodes.firstOrNull {
             it.isActive && it.hasTapper && snap.time.totalAbsoluteDay >= it.tapperReadyAbsDay && dist(it.x, it.z) <= 2.7f
         }?.let { return ContextualAction("Collect Tap", true, "COLLECT_TAP", it.id) }
 
@@ -45,6 +66,38 @@ object ContextualActionResolver {
             return if (job != null && job.isReady(snap.time.totalGameMinutes)) {
                 ContextualAction("Collect Bar", true, "COLLECT_SMELT", furn.id)
             } else ContextualAction("Use Furnace", true, "OPEN_SMELTER", furn.id)
+        }
+
+        nodes.firstOrNull { it.isActive && it.kind in machineNodeKinds && dist(it.x, it.z) <= 2.4f }?.let { mNode ->
+            val job = snap.machineJobs.firstOrNull { it.nodeId == mNode.id }
+            val mk = MachineKind.fromNodeKind(mNode.kind)
+            return if (job != null && job.isReady(snap.time.totalGameMinutes)) {
+                ContextualAction("Collect ${mk?.displayName ?: "Output"}", true, "COLLECT_MACHINE", mNode.id)
+            } else {
+                ContextualAction("Use ${mk?.displayName ?: "Machine"}", true, "OPEN_MACHINE", mNode.id)
+            }
+        }
+
+        if (zone == ZoneId.HOMESTEAD) {
+            snap.animals.firstOrNull { dist(it.x, it.z) <= 2.2f }?.let { anim ->
+                val lbl = if (anim.productReady) "Collect ${anim.species.displayName}" else "Pet ${anim.species.displayName}"
+                return ContextualAction(lbl, true, "INTERACT_ANIMAL", anim.id)
+            }
+        }
+
+        if (def?.toolType == ToolType.FISHING_ROD) {
+            nodes.firstOrNull { it.kind == NodeKind.FISHING_SPOT && dist(it.x, it.z) <= 3.4f }?.let { spot ->
+                return ContextualAction("Cast Fishing Rod", true, "START_FISHING", spot.portalTarget.ifBlank { "RIVER" })
+            }
+            if (zone == ZoneId.HOMESTEAD && abs(snap.playerX - HomesteadWorld.RIVER_CENTER_X) <= HomesteadWorld.RIVER_HALF_WIDTH + 2.4f) {
+                return ContextualAction("Cast Fishing Rod", true, "START_FISHING", "RIVER")
+            }
+            if (zone == ZoneId.WILLOW_TOWN && snap.playerZ <= -16.5f) {
+                return ContextualAction("Cast (Ocean)", true, "START_FISHING", "OCEAN_SHORE")
+            }
+            if (zone == ZoneId.NORTHERN_PEAKS && ZoneWorldBuilder.isInHotSprings(zone, snap.playerX, snap.playerZ)) {
+                return ContextualAction("Cast (Lake)", true, "START_FISHING", "MOUNTAIN_LAKE")
+            }
         }
 
         if (def?.toolType == ToolType.WEAPON || def?.toolType == ToolType.BOW) {
@@ -68,6 +121,9 @@ object ContextualActionResolver {
                 if (HomesteadWorld.isFarmCellValid(gx, gz) && snap.farmTiles["${gx}_$gz"]?.tilled == true) {
                     return ContextualAction("Water Tile", true, "WATER_SOIL")
                 }
+            }
+            ToolType.SCYTHE -> if (zone == ZoneId.HOMESTEAD || zone == ZoneId.MISTY_WOODS) {
+                return ContextualAction("Cut Pasture Hay", true, "CUT_GRASS_HAY")
             }
             ToolType.AXE -> nodes.firstOrNull {
                 it.isActive && it.kind in setOf(NodeKind.OAK_TREE, NodeKind.PINE_TREE, NodeKind.HARDWOOD_MAPLE) && dist(it.x, it.z) <= 2.7f
@@ -98,6 +154,7 @@ object ContextualActionResolver {
                 return ContextualAction("Plant Sapling", true, "PLANT_SAPLING")
             }
         }
+        if (def?.id in placeableTechIds) return ContextualAction("Place ${def!!.name}", true, "PLACE_TECH")
         if (def?.id == "camping_tent" && zone != ZoneId.CAVERN && zone != ZoneId.WILLOW_TOWN) return ContextualAction("Pitch Tent", true, "PITCH_TENT")
         if (def?.id == "campfire_kit") return ContextualAction("Light Campfire", true, "PLACE_CAMPFIRE")
         if (def?.id == "lightning_rod" && zone == ZoneId.HOMESTEAD) return ContextualAction("Place Rod", true, "PLACE_LIGHTNING_ROD")

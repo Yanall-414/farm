@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Thermostat
@@ -311,6 +312,9 @@ private fun TopTelemetryCluster(
 
         HudIconButton(Icons.Default.Map, stringResource(R.string.hud_map), "hud_map_button") {
             onOpenModal(HudModal.WORLD_MAP)
+        }
+        HudIconButton(Icons.Default.Pets, stringResource(R.string.hud_ranch), "hud_ranch_button") {
+            onOpenModal(HudModal.LIVESTOCK)
         }
         HudIconButton(Icons.Default.Backpack, stringResource(R.string.hud_bag), "hud_bag_button") {
             onOpenModal(HudModal.BAG)

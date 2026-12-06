@@ -104,6 +104,7 @@ object ZoneWorldBuilder {
             WorldNode("town_garrick", NodeKind.GARRICK_ANVIL, GARRICK_ANVIL_X, GARRICK_ANVIL_Z, 999, 999),
             WorldNode("town_oak_1", NodeKind.OAK_TREE, -18.5f, 14.0f, 4, 4, 1.0f),
             WorldNode("town_flower_1", NodeKind.WILD_FLOWER, -5.0f, 6.0f, 1, 1),
+            WorldNode("town_fishing_ocean", NodeKind.FISHING_SPOT, 0f, -19.5f, 999, 999, 1.0f, portalTarget = "OCEAN_SHORE"),
         ),
         ZoneId.MISTY_WOODS to listOf(
             WorldNode("woods_gate_home", NodeKind.PORTAL_GATE, 0f, -25.0f, 999, 999, portalTarget = "HOMESTEAD"),
@@ -124,6 +125,7 @@ object ZoneWorldBuilder {
             WorldNode("woods_herb_2", NodeKind.MEDICINAL_HERB, 5.5f, 6.2f, 1, 1),
             WorldNode("woods_mush_1", NodeKind.EDIBLE_MUSHROOM, -8.5f, 12f, 1, 1),
             WorldNode("woods_berry_1", NodeKind.WILD_BERRY_BUSH, 6.5f, -3.5f, 1, 1),
+            WorldNode("woods_fishing_river", NodeKind.FISHING_SPOT, 14.5f, 8.5f, 999, 999, 1.0f, portalTarget = "RIVER"),
         ),
         ZoneId.NORTHERN_PEAKS to listOf(
             WorldNode("peaks_gate_woods", NodeKind.PORTAL_GATE, 0f, -25.0f, 999, 999, portalTarget = "MISTY_WOODS"),
@@ -136,6 +138,7 @@ object ZoneWorldBuilder {
             WorldNode("peaks_stone_1", NodeKind.STONE_BOULDER, -5f, -11f, 3, 3, 1.1f),
             WorldNode("peaks_copper_1", NodeKind.COPPER_NODE, 12f, 2f, 4, 4, 1.05f),
             WorldNode("peaks_campfire_1", NodeKind.CAMPFIRE, -4.5f, 3.0f, 999, 999, 1.0f),
+            WorldNode("peaks_fishing_lake", NodeKind.FISHING_SPOT, -10.0f, 11.2f, 999, 999, 1.0f, portalTarget = "MOUNTAIN_LAKE"),
         ),
     )
 
@@ -190,13 +193,25 @@ object ZoneWorldBuilder {
 
         for (node in nodes) {
             if (!node.isActive) continue
+            if (node.kind == NodeKind.COOP_BUILDING) {
+                resolveBox(x, z, node.x, node.z, 4.5f, 4.0f, radius)?.let { x = it.first; z = it.second }
+                continue
+            }
+            if (node.kind == NodeKind.BARN_BUILDING) {
+                resolveBox(x, z, node.x, node.z, 8.5f, 6.5f, radius)?.let { x = it.first; z = it.second }
+                continue
+            }
             val nodeR = when (node.kind) {
                 NodeKind.OAK_TREE, NodeKind.PINE_TREE, NodeKind.HARDWOOD_MAPLE -> 0.52f
                 NodeKind.STONE_BOULDER, NodeKind.COPPER_NODE, NodeKind.CAVE_ROCK, NodeKind.RUIN_PILLAR -> 0.65f
                 NodeKind.TENT -> 1.10f
-                NodeKind.CAMPFIRE, NodeKind.FURNACE, NodeKind.GARRICK_ANVIL -> 0.55f
-                NodeKind.WILD_BERRY_BUSH -> 0.40f
-                NodeKind.LIGHTNING_ROD -> 0.35f
+                NodeKind.SILO_BUILDING -> 1.35f
+                NodeKind.CAMPFIRE, NodeKind.FURNACE, NodeKind.GARRICK_ANVIL,
+                NodeKind.CHARCOAL_KILN, NodeKind.RAIN_COLLECTOR, NodeKind.KEG,
+                NodeKind.PRESERVES_JAR, NodeKind.CHEESE_PRESS, NodeKind.MAYO_MACHINE,
+                NodeKind.LOOM, NodeKind.OIL_MAKER, NodeKind.CRYSTALARIUM -> 0.52f
+                NodeKind.WILD_BERRY_BUSH, NodeKind.SCARECROW -> 0.40f
+                NodeKind.LIGHTNING_ROD, NodeKind.RANCH_SIGN -> 0.35f
                 else -> 0f
             }
             if (nodeR > 0f) {

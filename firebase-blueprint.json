@@ -94,6 +94,23 @@
       },
       "required": ["userId", "unlockedElevatorFloor", "armorTier", "toolTiers", "pendingUpgrade", "smelters", "zoneNodes", "createdAt", "updatedAt"]
     },
+    "LivestockChunk": {
+      "title": "LivestockChunk",
+      "description": "Coop/Barn building tiers, Hay Silo storage, farm livestock animals, and active artisan machine jobs.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "coopTier": { "type": "integer" },
+        "barnTier": { "type": "integer" },
+        "siloBuilt": { "type": "boolean" },
+        "siloHay": { "type": "integer" },
+        "animals": { "type": "array" },
+        "machines": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "coopTier", "barnTier", "siloBuilt", "siloHay", "animals", "machines", "createdAt", "updatedAt"]
+    },
     "Transaction": {
       "title": "Transaction",
       "description": "Immutable append-only gold/economy audit log.",
@@ -124,6 +141,10 @@
     "/users/{userId}/saves/primary/chunks/world_progress": {
       "schema": { "$ref": "#/entities/WorldProgressChunk" },
       "description": "User's cavern elevator progress, 6-tier tools, armor, smelters, and outdoor zone nodes."
+    },
+    "/users/{userId}/saves/primary/chunks/livestock": {
+      "schema": { "$ref": "#/entities/LivestockChunk" },
+      "description": "User's ranch buildings, silo hay, animals, and artisan machines."
     },
     "/users/{userId}/transactions/{txId}": {
       "schema": { "$ref": "#/entities/Transaction" },

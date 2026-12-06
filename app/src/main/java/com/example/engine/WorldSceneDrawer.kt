@@ -107,6 +107,7 @@ internal class WorldSceneDrawer(
                 else -> {}
             }
         }
+        RanchEntityDrawer.renderShadows(snap, ::shadowDraw)
         shadowDraw("player_body", snap.playerX, py, snap.playerZ, 1f, snap.playerYawDeg)
         GLES30.glCullFace(GLES30.GL_BACK)
     }
@@ -209,7 +210,9 @@ internal class WorldSceneDrawer(
         }
 
         CavernAndEntityDrawer.renderZoneAndSharedNodes(snap, frustum, elapsedSec, drawMesh)
-        if (zone == ZoneId.CAVERN) {
+        RanchEntityDrawer.renderRanchNodes(snap, frustum, elapsedSec, drawMesh)
+        RanchEntityDrawer.renderAnimalsAndWildlife(snap, frustum, meshes, textures, elapsedSec, uModel, uBaseColor, uMat, uReceiveSnow, modelM)
+        if (zone == ZoneId.CAVERN || snap.activeArrows.isNotEmpty()) {
             CavernAndEntityDrawer.renderCombatEntities(snap, frustum, meshes, textures, elapsedSec, uModel, uBaseColor, uMat, uReceiveSnow, modelM)
         }
         renderArticulatedPlayer(snap, playerY, walkCyclePhase, toolSwingTimer, uModel, uBaseColor, uMat, uReceiveSnow)
@@ -319,7 +322,7 @@ internal class WorldSceneDrawer(
         val selDef = snap.selectedItemDef
         if (selDef?.toolType != null) {
             val heldMesh = when (selDef.meshId) {
-                "weapon_sword", "weapon_bow" -> selDef.meshId
+                "weapon_sword", "weapon_bow", "fishing_rod" -> selDef.meshId
                 else -> "player_tool"
             }
             val acc = selDef.accentHex

@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.domain.AnimalSpecies
+import com.example.domain.BuildingKind
 import com.example.domain.CraftingRecipe
 import com.example.domain.GameSettings
 import com.example.domain.GameStateSnapshot
@@ -87,6 +89,15 @@ fun GameDialogs(
     onStartToolUpgrade: (ToolType) -> Unit,
     onStartSmelt: (String) -> Unit,
     onCollectSmelt: (String) -> Unit,
+    onTickFishing: (Float) -> Unit,
+    onSetFishingReeling: (Boolean) -> Unit,
+    onBuildOrUpgradeRanch: (BuildingKind) -> Unit,
+    onBuyAnimal: (AnimalSpecies) -> Unit,
+    onDepositHay: () -> Unit,
+    onFeedAllAnimals: () -> Unit,
+    onInteractAnimal: (String) -> Unit,
+    onStartMachine: (String, String) -> Unit,
+    onCollectMachine: (String) -> Unit,
 ) {
     when (snapshot.activeModal) {
         HudModal.NONE -> Unit
@@ -100,6 +111,11 @@ fun GameDialogs(
         HudModal.SMITHY -> SmithyModal(snapshot, onDismiss, onStartToolUpgrade, onBuyItem)
         HudModal.CAVERN_ELEVATOR -> CavernElevatorModal(snapshot, onDismiss, onEnterCavernFloor)
         HudModal.SMELTER -> SmelterModal(snapshot, onDismiss, onStartSmelt, onCollectSmelt)
+        HudModal.FISHING -> FishingMiniGameModal(snapshot, onDismiss, onTickFishing, onSetFishingReeling)
+        HudModal.LIVESTOCK -> LivestockAndBuildModal(
+            snapshot, onDismiss, onBuildOrUpgradeRanch, onBuyAnimal, onDepositHay, onFeedAllAnimals, onInteractAnimal, onBuyItem
+        )
+        HudModal.ARTISAN_MACHINE -> ArtisanMachineModal(snapshot, onDismiss, onStartMachine, onCollectMachine)
     }
 }
 

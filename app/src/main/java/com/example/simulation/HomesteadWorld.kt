@@ -86,6 +86,8 @@ object HomesteadWorld {
         WorldNode("campfire_home", NodeKind.CAMPFIRE, -2.5f, -5.8f, 999, 999, 1.0f),
         WorldNode("flower_1", NodeKind.WILD_FLOWER, -13.0f, -2.0f, 1, 1, 1.0f),
         WorldNode("herb_1", NodeKind.MEDICINAL_HERB, -8.5f, 11.0f, 1, 1, 1.0f),
+        WorldNode("home_ranch_sign", NodeKind.RANCH_SIGN, LivestockManager.RANCH_SIGN_X, LivestockManager.RANCH_SIGN_Z, 999, 999, 1.0f),
+        WorldNode("home_fishing_river", NodeKind.FISHING_SPOT, 15.0f, 2.5f, 999, 999, 1.0f, portalTarget = "RIVER"),
     )
 
     fun resolveCollision(

@@ -18,6 +18,7 @@ import com.example.domain.ZoneId
 class CombatZoneCoordinator(
     private val inventoryManager: InventoryManager,
     private val cavernManager: CavernManager,
+    private val fishingAndHuntManager: FishingAndHuntManager = FishingAndHuntManager(inventoryManager),
 ) {
     fun enterZone(snap: GameStateSnapshot, targetZone: ZoneId, floorOverride: Int = 1): GameStateSnapshot {
         if (targetZone == ZoneId.CAVERN) {
@@ -46,6 +47,7 @@ class CombatZoneCoordinator(
         val updatedMap = if (targetZone == ZoneId.HOMESTEAD) snap.explorationNodes
         else snap.explorationNodes + (targetZone to ensuredNodes)
 
+        val wildlife = fishingAndHuntManager.spawnWildlifeForZone(targetZone, snap.time.totalAbsoluteDay)
         return snap.copy(
             activeZone = targetZone,
             cavernFloor = 0,
@@ -54,6 +56,7 @@ class CombatZoneCoordinator(
             explorationNodes = updatedMap,
             cavernNodes = emptyList(),
             activeMonsters = emptyList(),
+            wildlife = wildlife,
             activeArrows = emptyList(),
             lockOnTargetId = null,
             activeModal = HudModal.NONE,
@@ -119,8 +122,34 @@ class CombatZoneCoordinator(
         ) to outName
     }
 
-    fun tickCombat(snap: GameStateSnapshot, dtSec: Float): CavernManager.CombatTickResult =
-        cavernManager.tickCombatAndProjectiles(snap, dtSec)
+    fun tickCombat(snap: GameStateSnapshot, dtSec: Float): CavernManager.CombatTickResult {
+        return when (snap.activeZone) {
+            ZoneId.CAVERN -> cavernManager.tickCombatAndProjectiles(snap, dtSec)
+            ZoneId.MISTY_WOODS, ZoneId.NORTHERN_PEAKS -> {
+                val hunt = fishingAndHuntManager.tickWildlifeAndArrows(snap, dtSec)
+                CavernManager.CombatTickResult(
+                    monsters = emptyList(),
+                    arrows = hunt.arrows,
+                    cavernNodes = snap.cavernNodes,
+                    slots = hunt.slots,
+                    playerDamageTaken = hunt.playerDamageTaken,
+                    popups = hunt.popups,
+                    hitCue = hunt.hitCue,
+                    wildlife = hunt.wildlife,
+                )
+            }
+            else -> CavernManager.CombatTickResult(
+                monsters = snap.activeMonsters,
+                arrows = emptyList(),
+                cavernNodes = snap.cavernNodes,
+                slots = snap.slots,
+                playerDamageTaken = 0f,
+                popups = emptyList(),
+                hitCue = null,
+                wildlife = snap.wildlife,
+            )
+        }
+    }
 
     fun toggleLockOn(snap: GameStateSnapshot): GameStateSnapshot =
         cavernManager.cycleLockOn(snap)

@@ -97,6 +97,20 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidLivestockChunk(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.coopTier is int && data.coopTier >= 0 && data.coopTier <= 3 &&
+        data.barnTier is int && data.barnTier >= 0 && data.barnTier <= 3 &&
+        data.siloBuilt is bool &&
+        data.siloHay is int && data.siloHay >= 0 && data.siloHay <= 240 &&
+        data.animals is list && data.animals.size() <= 24 &&
+        (data.animals.size() == 0 || data.animals[0] is map) &&
+        data.machines is list && data.machines.size() <= 40 &&
+        (data.machines.size() == 0 || data.machines[0] is map) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidTransaction(data, userId) {
       return data.userId is string && data.userId == userId &&
         data.txType in ['SELL', 'BUY', 'CRAFT', 'UPGRADE', 'CLINIC_FEE', 'RESCUE_FEE'] &&
@@ -202,6 +216,33 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'unlockedElevatorFloor', 'armorTier', 'toolTiers',
               'pendingUpgrade', 'smelters', 'zoneNodes', 'updatedAt'
+            ]);
+
+          allow delete: if false;
+        }
+
+        match /chunks/livestock {
+          allow get: if isOwner(userId);
+          allow list: if false;
+
+          allow create: if isOwner(userId) &&
+            incoming().keys().hasAll([
+              'userId', 'coopTier', 'barnTier', 'siloBuilt', 'siloHay',
+              'animals', 'machines', 'createdAt', 'updatedAt'
+            ]) &&
+            incoming().keys().hasOnly([
+              'userId', 'coopTier', 'barnTier', 'siloBuilt', 'siloHay',
+              'animals', 'machines', 'createdAt', 'updatedAt'
+            ]) &&
+            isValidLivestockChunk(incoming(), userId);
+
+          allow update: if isOwner(userId) &&
+            isValidLivestockChunk(incoming(), userId) &&
+            incoming().userId == existing().userId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'coopTier', 'barnTier', 'siloBuilt', 'siloHay',
+              'animals', 'machines', 'updatedAt'
             ]);
 
           allow delete: if false;

@@ -151,6 +151,7 @@ internal object CavernAndEntityDrawer {
                 NodeKind.MEDICINAL_HERB -> drawMesh("forage_flower", 0, 0.32f, 0.92f, 0.56f, 1f, 0.6f, 0f, 0.14f, 1f, node.x, ny, node.z, 1f, 0f, 1f)
                 NodeKind.EDIBLE_MUSHROOM -> drawMesh("forage_mushroom", 0, 0.92f, 0.68f, 0.32f, 1f, 0.65f, 0f, 0f, 1f, node.x, ny, node.z, 1f, 0f, 1f)
                 NodeKind.TOXIC_MUSHROOM -> drawMesh("forage_mushroom", 0, 0.96f, 0.22f, 0.20f, 1f, 0.50f, 0f, 0.18f, 1f, node.x, ny, node.z, 1f, 0f, 1f)
+                else -> Unit
             }
 
             if (node.hasTapper) {

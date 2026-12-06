@@ -42,11 +42,11 @@ enum class ZoneId(val displayName: String, val ambientTempOffsetC: Float) {
 }
 
 enum class ItemCategory {
-    TOOL, SEED, SAPLING, FERTILIZER, CROP, RESOURCE, FOOD, DRINK, GEAR, CAMPING, WEAPON
+    TOOL, SEED, SAPLING, FERTILIZER, CROP, RESOURCE, FOOD, DRINK, GEAR, CAMPING, WEAPON, FISH, ANIMAL_PRODUCT
 }
 
 enum class ToolType {
-    HOE, WATERING_CAN, AXE, PICKAXE, SCYTHE, CANTEEN, LANTERN, WEAPON, BOW
+    HOE, WATERING_CAN, AXE, PICKAXE, SCYTHE, CANTEEN, LANTERN, WEAPON, BOW, FISHING_ROD, MILK_PAIL, SHEARS
 }
 
 enum class ToolTier(
@@ -131,7 +131,7 @@ enum class CameraMode {
 
 enum class HudModal {
     NONE, BAG, CRAFT, MARKET, SETTINGS, SLEEP_PROMPT, CLINIC_REPORT,
-    WORLD_MAP, SMITHY, CAVERN_ELEVATOR, SMELTER,
+    WORLD_MAP, SMITHY, CAVERN_ELEVATOR, SMELTER, FISHING, LIVESTOCK, ARTISAN_MACHINE,
 }
 
 enum class NodeKind {
@@ -140,6 +140,10 @@ enum class NodeKind {
     WILD_BERRY_BUSH, CAMPFIRE, TENT, LIGHTNING_ROD, FURNACE,
     WILD_FLOWER, MEDICINAL_HERB, EDIBLE_MUSHROOM, TOXIC_MUSHROOM,
     RUIN_PILLAR, PORTAL_GATE, GARRICK_ANVIL,
+    COOP_BUILDING, BARN_BUILDING, SILO_BUILDING, RANCH_SIGN, FISHING_SPOT,
+    CHARCOAL_KILN, RAIN_COLLECTOR, KEG, PRESERVES_JAR, CHEESE_PRESS, MAYO_MACHINE,
+    LOOM, OIL_MAKER, CRYSTALARIUM, SPRINKLER_BASIC, SPRINKLER_QUALITY, SPRINKLER_IRIDIUM,
+    SCARECROW, SNARE_TRAP,
 }
 
 enum class MonsterKind {
@@ -396,6 +400,15 @@ data class GameStateSnapshot(
     val activeSmelters: List<ActiveSmelter> = emptyList(),
     val pendingToolUpgrade: ToolUpgradeJob? = null,
     val activeSmelterNodeId: String? = null,
+    val coopTier: Int = 0,
+    val barnTier: Int = 0,
+    val siloBuilt: Boolean = false,
+    val siloHay: Int = 0,
+    val animals: List<FarmAnimalState> = emptyList(),
+    val wildlife: List<WildCreatureEntity> = emptyList(),
+    val machineJobs: List<ArtisanMachineJob> = emptyList(),
+    val activeMachineNodeId: String? = null,
+    val fishingGame: FishingMiniGameState? = null,
     val lostAndFound: List<LostItemEntry> = emptyList(),
     val shippingBinGoldPending: Int = 0,
     val riverIceBroken: Boolean = false,
@@ -441,7 +454,8 @@ data class GameStateSnapshot(
         get() = activeModal in setOf(
             HudModal.BAG, HudModal.CRAFT, HudModal.MARKET, HudModal.SETTINGS,
             HudModal.CLINIC_REPORT, HudModal.SMITHY, HudModal.CAVERN_ELEVATOR,
-            HudModal.WORLD_MAP, HudModal.SMELTER,
+            HudModal.WORLD_MAP, HudModal.SMELTER, HudModal.FISHING,
+            HudModal.LIVESTOCK, HudModal.ARTISAN_MACHINE,
         )
 
     fun nodesForActiveZone(): List<WorldNode> = when (activeZone) {
