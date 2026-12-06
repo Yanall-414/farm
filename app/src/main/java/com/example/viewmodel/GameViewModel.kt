@@ -85,7 +85,7 @@ class GameViewModel(
     private var bannerClearTimer = 0f
     private var autoSaveTimer = 0f
 
-    var onTriggerSwing: ((isSword: Boolean) -> Unit)? = null
+    var onTriggerSwing: ((isSword: Boolean, durationSec: Float) -> Unit)? = null
     var onImpactEvent: ((ImpactEvent) -> Unit)? = null
     var onFpsSettingChanged: ((TargetFpsMode) -> Unit)? = null
     var onSyncFloatingIndicators: ((List<FloatingIndicator>) -> Unit)? = null
@@ -218,7 +218,8 @@ class GameViewModel(
             val tick = tickCoordinator.step(snap, dtSec, joyX, joyY, cameraYawDeg, isSprintHeld)
             tick.popups.forEach { emitPopup(it.x, it.y, it.z, it.text, it.colorArgb) }
             tick.impacts.forEach { onImpactEvent?.invoke(it) }
-            tick.swings.forEach { isSword -> onTriggerSwing?.invoke(isSword) }
+            val swingDur = 0.28f / tick.snapshot.vitals.toolSpeedMultiplier.coerceIn(0.4f, 1.0f)
+            tick.swings.forEach { isSword -> onTriggerSwing?.invoke(isSword, swingDur) }
             if (tick.newBannerDurationSec > 0f) bannerClearTimer = tick.newBannerDurationSec
             tick.clinicRescuePenalty?.let { penalty ->
                 recordCloudLedger("CLINIC_FEE", -penalty, "Emergency Clinic Rescue")
@@ -414,7 +415,8 @@ class GameViewModel(
         if (outcome.descendFloor != null) { enterCavernFloor(outcome.descendFloor); return }
         if (outcome.triggerSwing) {
             val isSword = outcome.snapshot.selectedItemDef?.toolType == ToolType.WEAPON
-            onTriggerSwing?.invoke(isSword)
+            val swingDur = 0.28f / outcome.snapshot.vitals.toolSpeedMultiplier.coerceIn(0.4f, 1.0f)
+            onTriggerSwing?.invoke(isSword, swingDur)
         }
         outcome.cues.forEach { (cue, haptic) -> audioEngine.playCue(cue, withHaptic = haptic) }
         outcome.spatialCue?.let { (cue, wx, wz) ->

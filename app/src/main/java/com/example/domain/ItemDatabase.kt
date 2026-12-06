@@ -1,6 +1,7 @@
 package com.example.domain
 
 object ItemDatabase {
+    const val STARTING_GOLD = 200
     const val ANY_FISH_INGREDIENT_KEY = "any_fish"
 
     private val baseItems: List<ItemDef> = listOf(
@@ -11,7 +12,7 @@ object ItemDatabase {
             description = "Tills soil into 1.2m farm ridges in Grid Mode.",
             category = ItemCategory.TOOL,
             weightKg = 1.8f,
-            basePrice = 0,
+            basePrice = 40,
             stackMax = 1,
             toolType = ToolType.HOE,
             triggersGridMode = true,
@@ -25,7 +26,7 @@ object ItemDatabase {
             description = "Waters tilled plots (20 charges). Refill at Well or River.",
             category = ItemCategory.TOOL,
             weightKg = 2.2f,
-            basePrice = 0,
+            basePrice = 40,
             stackMax = 1,
             toolType = ToolType.WATERING_CAN,
             triggersGridMode = true,
@@ -40,7 +41,7 @@ object ItemDatabase {
             description = "Chops oak and pine trees for timber, sap, and tree seeds.",
             category = ItemCategory.TOOL,
             weightKg = 2.1f,
-            basePrice = 0,
+            basePrice = 45,
             stackMax = 1,
             toolType = ToolType.AXE,
             meshId = "tool_axe",
@@ -53,7 +54,7 @@ object ItemDatabase {
             description = "Breaks stone, copper veins, geodes, and frozen winter river ice.",
             category = ItemCategory.TOOL,
             weightKg = 2.4f,
-            basePrice = 0,
+            basePrice = 45,
             stackMax = 1,
             toolType = ToolType.PICKAXE,
             meshId = "tool_pickaxe",
@@ -66,7 +67,7 @@ object ItemDatabase {
             description = "Required to cleanly harvest mature Wheat and cut tall grass.",
             category = ItemCategory.TOOL,
             weightKg = 1.7f,
-            basePrice = 0,
+            basePrice = 35,
             stackMax = 1,
             toolType = ToolType.SCYTHE,
             triggersGridMode = true,
@@ -80,7 +81,7 @@ object ItemDatabase {
             description = "Holds 4 clean sips. Auto-sips below 20% hydration.",
             category = ItemCategory.GEAR,
             weightKg = 0.6f,
-            basePrice = 120,
+            basePrice = 60,
             stackMax = 1,
             toolType = ToolType.CANTEEN,
             vitalEffects = VitalEffects(thirstDelta = 35f, tempDeltaC = -1.2f),
@@ -279,7 +280,17 @@ object ItemDatabase {
     fun all(): List<ItemDef> = items
     fun ranchShopItems(): List<ItemDef> = RanchAndFishCatalog.ranchShopIds.mapNotNull { get(it) }
 
+    fun starterToolsAndWeapons(): List<ItemDef> = listOfNotNull(
+        get("hoe_primitive"),
+        get("watering_can_primitive"),
+        get("axe_primitive"),
+        get("pickaxe_primitive"),
+        get("scythe_primitive"),
+        get("sword_rusty"),
+    )
+
     fun marketItems(seasonFilter: Season? = null, festivalStrawberryUnlocked: Boolean = false): List<ItemDef> {
+        val tools = starterToolsAndWeapons()
         val seeds = CropCatalog.crops
             .filter { crop ->
                 (seasonFilter == null || seasonFilter in crop.seasons) &&
@@ -295,7 +306,7 @@ object ItemDatabase {
             get("oil_lantern"), get("campfire_kit"), get("camping_tent"),
             get("chest"), get("medkit"), get("rod_bamboo"), get("fish_bait"), get("hay"),
         )
-        return seeds + saplings + supplies
+        return tools + seeds + saplings + supplies
     }
 
     private fun categorize(r: CraftingRecipe): CraftingRecipe = when {
@@ -323,20 +334,6 @@ object ItemDatabase {
         CraftingRecipe("craft_herbal_tea", "herbal_tea", 1, mapOf("medicinal_herb" to 1, "wild_flower" to 1), true, "+30 Thirst, +10°C Winter warmth & cures sickness."),
     ) + ExplorationCatalog.recipes + RanchAndFishCatalog.recipes + Step5Catalog.recipes).map(::categorize)
 
-    fun starterSlots(totalSlots: Int = 30): List<InventorySlot> {
-        val base = MutableList(totalSlots) { InventorySlot(slotIndex = it) }
-        base[0] = InventorySlot(0, "hoe_primitive", 1)
-        base[1] = InventorySlot(1, "watering_can_primitive", 1, fillCharges = 20, maxCharges = 20)
-        base[2] = InventorySlot(2, "axe_primitive", 1)
-        base[3] = InventorySlot(3, "pickaxe_primitive", 1)
-        base[4] = InventorySlot(4, "water_canteen", 1, fillCharges = 4, maxCharges = 4)
-        base[5] = InventorySlot(5, "seed_radish", 6)
-        base[6] = InventorySlot(6, "seed_potato", 3)
-        base[7] = InventorySlot(7, "trail_ration", 2)
-        base[8] = InventorySlot(8, "campfire_kit", 1)
-        base[9] = InventorySlot(9, "sword_rusty", 1)
-        base[10] = InventorySlot(10, "scythe_primitive", 1)
-        base[11] = InventorySlot(11, "camping_tent", 1)
-        return base
-    }
+    fun starterSlots(totalSlots: Int = 30): List<InventorySlot> =
+        List(totalSlots) { InventorySlot(slotIndex = it) }
 }

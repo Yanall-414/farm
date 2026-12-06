@@ -71,6 +71,7 @@ import com.example.domain.GameStateSnapshot
 import com.example.domain.HudModal
 import com.example.domain.WeatherType
 import com.example.domain.ZoneId
+import com.example.ui.map.LiveZoneMiniMap
 import com.example.ui.theme.AmethystGlow
 import com.example.ui.theme.CoralCrimson
 import com.example.ui.theme.CrystalCyan
@@ -183,6 +184,17 @@ internal fun TopLeftTelemetryCluster(
                     color = HarvestGold,
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = !menuExpanded,
+            enter = fadeIn(tween(180)) + expandVertically(spring()),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(120)),
+        ) {
+            LiveZoneMiniMap(
+                snapshot = snapshot,
+                onOpenFullMap = { onOpenModal(HudModal.WORLD_MAP) },
+            )
         }
 
         AnimatedVisibility(
@@ -369,12 +381,12 @@ internal fun TopRightVitalsCluster(
             if (v.isFreezing) add(stringResource(R.string.status_freezing) to CrystalCyan)
             if (v.isOverheating) add(stringResource(R.string.status_overheating) to CoralCrimson)
             if (snapshot.isEncumbered) add("Heavy" to CoralCrimson)
-            if (v.isStaminaLow) add("Tired" to StaminaAmber)
+            if (v.isStaminaLow) add(stringResource(R.string.status_exhausted) to StaminaAmber)
             if (v.deepSleepBuff) add("Rested" to EmeraldBright)
         }
         if (badges.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                badges.take(2).forEach { (text, col) ->
+                badges.take(3).forEach { (text, col) ->
                     Box(
                         modifier = Modifier
                             .glassPanel(shape = RoundedCornerShape(999.dp), borderColor = col.copy(alpha = 0.65f))

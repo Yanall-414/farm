@@ -100,6 +100,7 @@ sealed interface GameEvent {
     data class ToolSwingEvent(
         val entityId: String = EcsWorld.PLAYER_ENTITY_ID,
         val isSword: Boolean = false,
+        val durationSec: Float = 0.28f,
     ) : GameEvent
 
     data class PopupMessageEvent(

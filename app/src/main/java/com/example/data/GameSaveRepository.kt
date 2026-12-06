@@ -84,12 +84,6 @@ class GameSaveRepository(
             val backpackTier = primary.backpackTier.toInt().coerceIn(0, 2)
             val toolTiers = WorldProgressSerializer.parseToolTiers(wpDoc?.toolTiers)
             var parsedSlots = parseSlots(invDoc?.slots, inventoryManager.maxSlotsForTier(backpackTier))
-            if (parsedSlots.none { it.itemId == "scythe_primitive" }) {
-                parsedSlots = inventoryManager.addItem(parsedSlots, "scythe_primitive", 1).first
-            }
-            if (parsedSlots.none { it.itemId == "sword_rusty" || it.itemId == "sword_iron" || it.itemId == "rapier_silver" || it.itemId == "sword_sun" }) {
-                parsedSlots = inventoryManager.addItem(parsedSlots, "sword_rusty", 1).first
-            }
             val canCap = toolTiers[ToolType.WATERING_CAN]?.waterCapacity ?: 20
             parsedSlots = parsedSlots.map { s ->
                 if (s.itemId == "watering_can_primitive") s.copy(maxCharges = canCap, fillCharges = s.fillCharges.coerceAtMost(canCap))
@@ -359,7 +353,7 @@ class GameSaveRepository(
     fun createInitialSnapshot(): GameStateSnapshot {
         val slots = ItemDatabase.starterSlots(30)
         return GameStateSnapshot(
-            gold = 500,
+            gold = ItemDatabase.STARTING_GOLD,
             time = TimeState(),
             vitals = VitalsState(),
             slots = slots,

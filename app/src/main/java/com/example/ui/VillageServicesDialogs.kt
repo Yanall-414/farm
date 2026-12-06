@@ -32,6 +32,7 @@ import com.example.domain.ItemDatabase
 import com.example.domain.Step5Catalog
 import com.example.domain.ZoneId
 import com.example.simulation.ShopCoordinator
+import com.example.simulation.progression.TownBundleEvaluator
 import com.example.ui.theme.CoralCrimson
 import com.example.ui.theme.CrystalCyan
 import com.example.ui.theme.EmeraldBright
@@ -123,7 +124,8 @@ internal fun CarpentryModal(
             }
 
             item {
-                val canRestore = isOpen && !snapshot.greenhouseRestored && snapshot.time.year >= 2 && snapshot.gold >= Step5Catalog.GREENHOUSE_RESTORE_GOLD
+                val bundle = TownBundleEvaluator.evaluate(snapshot)
+                val canRestore = isOpen && TownBundleEvaluator.canRestoreGreenhouse(snapshot)
                 Surface(
                     color = WarmWoodCard,
                     shape = RoundedCornerShape(12.dp),
@@ -137,7 +139,12 @@ internal fun CarpentryModal(
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text("Restore Homestead Greenhouse", style = MaterialTheme.typography.titleMedium, color = CrystalCyan)
                             Text("Walk-in year-round farm enclosure! Immune to Winter frost, crows, and lightning.", style = MaterialTheme.typography.bodyMedium, color = ParchmentLight)
-                            Text("Requires Year 2+ • ${Step5Catalog.GREENHOUSE_RESTORE_GOLD} G", style = MaterialTheme.typography.labelSmall, color = HarvestGold)
+                            Text("Year 2+ (${Step5Catalog.GREENHOUSE_RESTORE_GOLD} G) OR Complete Town Bundle (Free)", style = MaterialTheme.typography.labelSmall, color = HarvestGold)
+                            Text(
+                                bundle.summaryText(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (bundle.isComplete) EmeraldBright else ParchmentMuted,
+                            )
                         }
                         Button(
                             onClick = onRestoreGreenhouse,
@@ -147,6 +154,7 @@ internal fun CarpentryModal(
                             Text(
                                 when {
                                     snapshot.greenhouseRestored -> "Restored ✓"
+                                    bundle.isComplete -> "Bundle Free"
                                     snapshot.time.year < 2 -> "Year 2+"
                                     else -> "${Step5Catalog.GREENHOUSE_RESTORE_GOLD} G"
                                 }

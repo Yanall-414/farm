@@ -25,6 +25,7 @@ internal object PlayerAndModelDrawer {
         walkCyclePhase: Float,
         toolSwingTimer: Float,
         toolSwingIsSword: Boolean,
+        toolSwingDuration: Float = 0.28f,
         meshes: MeshRegistry,
         textures: ProceduralTextures,
         modelM: FloatArray,
@@ -46,10 +47,11 @@ internal object PlayerAndModelDrawer {
         val jumpTuckLeg = if (!snap.isGrounded) 26f else 0f
         val jumpLiftArm = if (!snap.isGrounded) -34f else 0f
 
-        val swingPhase = if (toolSwingTimer > 0f) sin((toolSwingTimer / 0.28f) * Math.PI.toFloat()) else 0f
+        val safeDur = toolSwingDuration.coerceAtLeast(0.15f)
+        val swingPhase = if (toolSwingTimer > 0f) sin((toolSwingTimer / safeDur) * Math.PI.toFloat()) else 0f
         val pitchSwing = if (toolSwingIsSword) -swingPhase * 52f else -swingPhase * 82f
         val yawSlash = if (toolSwingIsSword && toolSwingTimer > 0f) {
-            val t = 1f - (toolSwingTimer / 0.28f)
+            val t = 1f - (toolSwingTimer / safeDur)
             -55f + t * 125f
         } else 0f
         val rollSlash = if (toolSwingIsSword && toolSwingTimer > 0f) 48f else 0f

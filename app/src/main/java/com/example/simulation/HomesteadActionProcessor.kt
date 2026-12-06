@@ -92,8 +92,11 @@ class HomesteadActionProcessor(
             "TALK_NPC" -> socialManager.talkToNpc(initialSnap, act.targetId)?.let { it.copy(snapshot = recalculateDerived(it.snapshot)) }
             "COLLECT_EGG" -> festivalManager.collectEggTarget(initialSnap, act.targetId)?.let { it.copy(snapshot = recalculateDerived(it.snapshot)) }
             "INSPECT_GREENHOUSE" -> {
-                val msg = if (initialSnap.time.year >= 2) "Visit Maya's Carpentry in Willow Town to restore Greenhouse (35,000 G)!"
-                else "Collapsed Glasshouse — Maya can restore this starting Year 2 (35,000 G)."
+                val msg = if (initialSnap.time.year >= 2) {
+                    "Visit Maya's Carpentry in Willow Town to restore Greenhouse (35,000 G or Town Bundle)!"
+                } else {
+                    "Collapsed Glasshouse — restore via Town Bundle or Maya in Year 2 (35,000 G)."
+                }
                 ActionOutcome(initialSnap.copy(statusBanner = msg), bannerDurationSec = 3.2f)
             }
             "COLLECT_MACHINE" -> {

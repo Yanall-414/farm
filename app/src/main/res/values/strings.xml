@@ -30,7 +30,7 @@
     <string name="vital_thirst">THS</string>
     <string name="status_satiated">Satiated +10%</string>
     <string name="status_encumbered">Encumbered (-30% Spd)</string>
-    <string name="status_exhausted">Exhausted (-40% Tool)</string>
+    <string name="status_exhausted">Yawn (-40% Tool)</string>
     <string name="status_sickness">Waterborne Sickness</string>
     <string name="status_deep_sleep">Deep Sleep (+15% Eff)</string>
     <string name="status_freezing">Freezing</string>

@@ -166,6 +166,7 @@ internal class WorldSceneDrawer(
         toolSwingIsSword: Boolean,
         rainWetness: Float,
         lightningFlash: Float,
+        toolSwingDuration: Float = 0.28f,
     ) {
         frustum.extractFromViewProj(viewProjM)
         val zone = snap.activeZone
@@ -260,7 +261,7 @@ internal class WorldSceneDrawer(
         }
         PlayerAndModelDrawer.renderCampfireFlames(snap, frustum, elapsedSec, meshes, modelM, uModel, uBaseColor, uMat, uReceiveSnow, uUseNormal, uUseRoughness)
         PlayerAndModelDrawer.renderArticulatedPlayer(
-            snap, playerY, elapsedSec, walkCyclePhase, toolSwingTimer, toolSwingIsSword,
+            snap, playerY, elapsedSec, walkCyclePhase, toolSwingTimer, toolSwingIsSword, toolSwingDuration,
             meshes, textures, modelM, uModel, uBaseColor, uMat, uReceiveSnow, uUseNormal, uUseRoughness,
         )
     }

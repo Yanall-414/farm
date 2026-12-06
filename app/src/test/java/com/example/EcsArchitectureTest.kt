@@ -121,9 +121,12 @@ class EcsArchitectureTest {
             vitalsManager = com.example.simulation.VitalsManager(),
             timeManager = com.example.simulation.TimeManager(),
         )
+        val slotsWithHoe = MutableList(30) { com.example.domain.InventorySlot(it) }.apply {
+            this[0] = com.example.domain.InventorySlot(0, "hoe_primitive", 1)
+        }
         val snapWithHoe = GameStateSnapshot(
             activeZone = ZoneId.HOMESTEAD,
-            slots = com.example.domain.ItemDatabase.starterSlots(),
+            slots = slotsWithHoe,
             activeHotbarIndex = 0, // hoe_primitive (triggersGridMode = true)
         )
         assertEquals(true, snapWithHoe.selectedItemDef?.triggersGridMode)

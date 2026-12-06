@@ -85,7 +85,7 @@ class LocalSaveRepository(
                 year = json.optInt("year", 1).coerceAtLeast(1),
                 season = Season.fromRaw(json.optString("season", "SPRING")),
                 day = json.optInt("day", 1).coerceIn(1, 28),
-                gold = json.optInt("gold", 500).coerceAtLeast(0),
+                gold = json.optInt("gold", ItemDatabase.STARTING_GOLD).coerceAtLeast(0),
                 activeZone = ZoneId.fromRaw(json.optString("activeZone", "HOMESTEAD")),
                 updatedAtMillis = json.optLong("updatedAtMillis", saveFile.lastModified()),
             )
@@ -112,7 +112,7 @@ class LocalSaveRepository(
     fun createInitialGuestSnapshot(): GameStateSnapshot {
         val slots = ItemDatabase.starterSlots(30)
         return GameStateSnapshot(
-            gold = 500,
+            gold = ItemDatabase.STARTING_GOLD,
             time = TimeState(),
             vitals = VitalsState(),
             slots = slots,

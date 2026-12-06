@@ -59,50 +59,11 @@ internal fun WorldMapModal(
     snapshot: GameStateSnapshot,
     onDismiss: () -> Unit,
     onTravelZone: (ZoneId) -> Unit,
-) {
-    val zones = listOf(
-        Triple(ZoneId.HOMESTEAD, "Home valley farm, Greenhouse, river, shipping bin & ranch.", "Temp: Seasonal • Farming"),
-        Triple(ZoneId.WILLOW_TOWN, "20 Villagers, Arthur's Store, Garrick's Smithy, Maya's Carpentry, Lynda's Tailor & Festivals.", "Temp: Mild • Town Services"),
-        Triple(ZoneId.MISTY_WOODS, "Ancient ruined temple, thick fog, timber, medicinal herbs & wild berries.", "Temp: -2.5°C • Forestry"),
-        Triple(ZoneId.NORTHERN_PEAKS, "Alpine snow peaks (+26m), Mountain Lake, Hardwood Maples, Hot Springs (+10 HP/s) & Cavern.", "Temp: -11.5°C • Mining Gate"),
-    )
-
-    LandscapeModalShell(
-        title = stringResource(R.string.world_map_title),
-        subtitle = "Current: ${snapshot.activeZone.displayName}${if (snapshot.activeZone == ZoneId.CAVERN) " Floor ${snapshot.cavernFloor}" else ""}",
-        onDismiss = onDismiss,
-    ) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(zones, key = { it.first.name }) { (zone, desc, meta) ->
-                val isCurrent = snapshot.activeZone == zone
-                Surface(
-                    color = if (isCurrent) WarmWoodCard else WarmWoodSurface,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.2.dp, if (isCurrent) HarvestGold else OutlineEarth, RoundedCornerShape(12.dp)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(zone.displayName, style = MaterialTheme.typography.titleMedium, color = if (isCurrent) HarvestGold else ParchmentLight)
-                            Text(desc, style = MaterialTheme.typography.bodyMedium, color = ParchmentMuted)
-                            Text(meta, style = MaterialTheme.typography.labelSmall, color = CrystalCyan)
-                        }
-                        Button(
-                            onClick = { onTravelZone(zone) },
-                            enabled = !isCurrent,
-                            modifier = Modifier.height(48.dp).testTag("travel_${zone.name.lowercase()}"),
-                        ) {
-                            Text(if (isCurrent) "Here" else "Fast Travel")
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
+) = com.example.ui.map.RealWorldMapModal(
+    snapshot = snapshot,
+    onDismiss = onDismiss,
+    onTravelZone = onTravelZone,
+)
 
 @Composable
 internal fun SmithyModal(

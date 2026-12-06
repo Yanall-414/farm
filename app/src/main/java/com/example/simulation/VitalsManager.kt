@@ -129,6 +129,7 @@ class VitalsManager {
         if (newStamina <= 15f && !current.isStaminaLow && lowStaminaCueCooldown <= 0f) {
             cues += AudioCue.LOW_STAMINA_BREATH
             lowStaminaCueCooldown = 25f
+            if (message == null) message = "Yawn… Low Stamina (-40% Tool Speed)"
         }
 
         var newHp = current.hp + (if (inHotSprings) 10f * realDeltaSec else 0f)

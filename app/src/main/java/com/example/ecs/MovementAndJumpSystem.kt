@@ -43,7 +43,7 @@ class MovementAndJumpSystem(
             errorBoundary.runSafely(name) {
                 if (ev.entityId == EcsWorld.PLAYER_ENTITY_ID) {
                     anim = anim.copy(
-                        swingTimerSec = 0.28f,
+                        swingTimerSec = ev.durationSec.coerceIn(0.20f, 0.70f),
                         swingKind = if (ev.isSword) SwingKind.SWORD else SwingKind.TOOL,
                     )
                 }

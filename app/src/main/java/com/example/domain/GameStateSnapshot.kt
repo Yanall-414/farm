@@ -3,7 +3,7 @@ package com.example.domain
 import kotlin.math.abs
 
 data class GameStateSnapshot(
-    val gold: Int = 500,
+    val gold: Int = ItemDatabase.STARTING_GOLD,
     val festivalTokens: Int = 0,
     val time: TimeState = TimeState(),
     val vitals: VitalsState = VitalsState(),

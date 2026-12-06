@@ -59,10 +59,20 @@ internal fun MarketModal(
     var seasonFilter by remember(snapshot.time.season) {
         mutableStateOf<Season?>(snapshot.time.season)
     }
+    var toolsOnly by remember { mutableStateOf(false) }
     val inTown = snapshot.activeZone == ZoneId.WILLOW_TOWN
     val isWednesday = ShopCoordinator.isWednesday(snapshot.time)
     val isOpen = !inTown || ShopCoordinator.isArthurOpen(snapshot.time)
     val hasDiscount = snapshot.hasGeneralShopDiscount
+    val hasAnyTool = snapshot.slots.any { s ->
+        val def = s.itemId?.let { ItemDatabase.get(it) }
+        def?.category == ItemCategory.TOOL || def?.category == ItemCategory.WEAPON
+    }
+    val displayedItems = if (toolsOnly) {
+        ItemDatabase.starterToolsAndWeapons()
+    } else {
+        ItemDatabase.marketItems(seasonFilter, snapshot.festivalStrawberryUnlocked)
+    }
 
     LandscapeModalShell(
         title = stringResource(R.string.market_title),
@@ -74,6 +84,22 @@ internal fun MarketModal(
     ) {
         Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LazyColumn(modifier = Modifier.weight(1.3f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!hasAnyTool) {
+                    item {
+                        Surface(
+                            color = WarmWoodCard,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, HarvestGold.copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
+                        ) {
+                            Text(
+                                text = "Starting Pack Empty (${snapshot.gold} G) — Buy your first Hoe, Can, Axe, Pickaxe & Seeds here!",
+                                color = HarvestGold,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                }
                 if (!isOpen) {
                     item {
                         Surface(
@@ -133,27 +159,34 @@ internal fun MarketModal(
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(
-                            selected = seasonFilter == null,
-                            onClick = { seasonFilter = null },
+                            selected = toolsOnly,
+                            onClick = { toolsOnly = !toolsOnly },
+                            label = { Text("Tools") },
+                            modifier = Modifier.height(48.dp).testTag("market_filter_tools"),
+                        )
+                        FilterChip(
+                            selected = !toolsOnly && seasonFilter == null,
+                            onClick = { toolsOnly = false; seasonFilter = null },
                             label = { Text("All") },
                             modifier = Modifier.height(48.dp),
                         )
                         listOf(Season.SPRING, Season.SUMMER, Season.AUTUMN).forEach { s ->
                             FilterChip(
-                                selected = seasonFilter == s,
-                                onClick = { seasonFilter = s },
+                                selected = !toolsOnly && seasonFilter == s,
+                                onClick = { toolsOnly = false; seasonFilter = s },
                                 label = { Text(s.displayName) },
                                 modifier = Modifier.height(48.dp),
                             )
                         }
                     }
                 }
-                items(ItemDatabase.marketItems(seasonFilter, snapshot.festivalStrawberryUnlocked), key = { it.id }) { item ->
+                items(displayedItems, key = { it.id }) { item ->
                     val unitCost = ShopCoordinator.effectiveBuyPrice(item.basePrice, hasDiscount)
+                    val ownedUnique = item.stackMax == 1 && snapshot.slots.any { it.itemId == item.id }
                     Surface(
                         color = WarmWoodSurface,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, OutlineEarth, RoundedCornerShape(10.dp)),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, if (ownedUnique) EmeraldBright.copy(alpha = 0.55f) else OutlineEarth, RoundedCornerShape(10.dp)),
                     ) {
                         Row(
                             modifier = Modifier.padding(10.dp),
@@ -163,14 +196,19 @@ internal fun MarketModal(
                             ItemIconCanvas(def = item, modifier = Modifier.size(34.dp))
                             Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.name, style = MaterialTheme.typography.titleMedium, color = ParchmentLight)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(item.name, style = MaterialTheme.typography.titleMedium, color = ParchmentLight)
+                                    if (ownedUnique) {
+                                        Text("Owned", style = MaterialTheme.typography.labelSmall, color = EmeraldBright)
+                                    }
+                                }
                                 Text(item.description, style = MaterialTheme.typography.bodyMedium, color = ParchmentMuted)
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Button(
                                     onClick = { onBuyItem(item.id, 1) },
                                     enabled = isOpen && snapshot.gold >= unitCost,
-                                    modifier = Modifier.height(48.dp),
+                                    modifier = Modifier.height(48.dp).testTag("market_buy_${item.id}"),
                                 ) {
                                     Text("${unitCost}G")
                                 }

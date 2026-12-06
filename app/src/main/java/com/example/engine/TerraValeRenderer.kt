@@ -49,6 +49,7 @@ class TerraValeRenderer(
     private val pendingImpacts = ConcurrentLinkedQueue<ImpactEvent>()
     @Volatile private var toolSwingTimer = 0f
     @Volatile private var toolSwingIsSword = false
+    @Volatile private var toolSwingDuration = 0.28f
 
     private var lastNanoTime = 0L
     private var fpsAccumTime = 0f
@@ -71,9 +72,11 @@ class TerraValeRenderer(
     private var sunScreenY = 0.7f
     private var sunVisible = 0f
 
-    fun triggerToolSwing(isSword: Boolean = false) {
+    fun triggerToolSwing(isSword: Boolean = false, durationSec: Float = 0.28f) {
+        val safeDur = durationSec.coerceIn(0.18f, 0.70f)
         toolSwingIsSword = isSword
-        toolSwingTimer = 0.28f
+        toolSwingDuration = safeDur
+        toolSwingTimer = safeDur
     }
 
     fun queueImpact(event: ImpactEvent) {
@@ -222,6 +225,7 @@ class TerraValeRenderer(
                 toolSwingIsSword = toolSwingIsSword,
                 rainWetness = atmosphere.rainWetness,
                 lightningFlash = atmosphere.lightningFlash,
+                toolSwingDuration = toolSwingDuration,
             )
         }
 

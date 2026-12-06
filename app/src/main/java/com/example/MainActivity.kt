@@ -194,7 +194,7 @@ private fun TerraValeGameScreen(
     val glView = remember(context, renderer) { TerraValeGLView(context, renderer) }
 
     LaunchedEffect(viewModel, renderer, glView) {
-        viewModel.onTriggerSwing = { isSword -> renderer.triggerToolSwing(isSword) }
+        viewModel.onTriggerSwing = { isSword, dur -> renderer.triggerToolSwing(isSword, dur) }
         viewModel.onImpactEvent = { ev -> renderer.queueImpact(ev) }
         viewModel.onFpsSettingChanged = { mode -> glView.applyTargetFpsMode(mode) }
         viewModel.onSyncFloatingIndicators = { list -> renderer.floatingIndicators = list }

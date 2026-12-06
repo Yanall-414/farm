@@ -44,7 +44,8 @@ class LocalSaveRobolectricTest {
 
         val initial = repository.loadOrInitialize().getOrThrow()
         assertTrue(initial.isGuestMode)
-        assertEquals(500, initial.gold)
+        assertEquals(200, initial.gold)
+        assertTrue(initial.slots.all { it.itemId == null })
         assertNotNull(repository.peekSummary())
 
         val modifiedSlots = initial.slots.toMutableList().apply {

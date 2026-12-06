@@ -7,6 +7,7 @@ import com.example.domain.HudModal
 import com.example.domain.ItemDatabase
 import com.example.domain.Step5Catalog
 import com.example.domain.ZoneId
+import com.example.simulation.progression.TownBundleEvaluator
 import kotlin.random.Random
 
 class ChestAndHouseManager(
@@ -74,7 +75,16 @@ class ChestAndHouseManager(
 
     fun restoreGreenhouse(snap: GameStateSnapshot): Pair<GameStateSnapshot, Int>? {
         if (snap.activeZone == ZoneId.WILLOW_TOWN && !ShopCoordinator.isMayaOrLyndaOpen(snap.time)) return null
-        if (snap.greenhouseRestored || snap.time.year < 2) return null
+        if (snap.greenhouseRestored) return null
+        val bundleComplete = TownBundleEvaluator.evaluate(snap).isComplete
+        if (bundleComplete) {
+            val next = snap.copy(
+                greenhouseRestored = true,
+                statusBanner = "Greenhouse Restored via Town Bundle! Year-round frost-free crops unlocked!",
+            )
+            return next to 0
+        }
+        if (snap.time.year < 2) return null
         val cost = Step5Catalog.GREENHOUSE_RESTORE_GOLD
         if (snap.gold < cost) return null
         val next = snap.copy(
