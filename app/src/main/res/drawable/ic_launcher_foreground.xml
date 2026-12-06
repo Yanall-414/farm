@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Bold outer crest shield -->
+    <path
+        android:fillColor="#231A14"
+        android:pathData="M54,24 L78,36 L75,64 C73,74 64,81 54,84 C44,81 35,74 33,64 L30,36 Z" />
+    <!-- Inner golden sun circle -->
+    <path
+        android:fillColor="#E9AE38"
+        android:pathData="M54,34 A10,10 0 1,1 53.99,34 Z" />
+    <!-- Mountain ridge -->
+    <path
+        android:fillColor="#5CE08E"
+        android:pathData="M35,64 L48,44 L58,57 L64,49 L73,64 Z" />
+    <!-- Foreground harvest terrace & golden sprout -->
+    <path
+        android:fillColor="#F6EFE2"
+        android:pathData="M36,65 C44,72 64,72 72,65 L69,72 C62,78 46,78 39,72 Z" />
+    <path
+        android:fillColor="#E9AE38"
+        android:pathData="M52,55 L56,55 L56,74 L52,74 Z" />
+    <path
+        android:fillColor="#E9AE38"
+        android:pathData="M54,57 C47,54 44,49 46,45 C50,46 53,51 54,57 Z" />
+    <path
+        android:fillColor="#E9AE38"
+        android:pathData="M54,57 C61,54 64,49 62,45 C58,46 55,51 54,57 Z" />
+</vector>

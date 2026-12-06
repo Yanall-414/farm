@@ -1,0 +1,6 @@
+{
+  "name": "TerraVale",
+  "description": "3D farming, survival, cavern mining, crafting, and town-life RPG.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

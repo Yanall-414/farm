@@ -1,0 +1,176 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPrimarySave(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.gold is int && data.gold >= 0 && data.gold <= 100000000 &&
+        data.year is int && data.year >= 1 && data.year <= 9999 &&
+        data.season in ['SPRING', 'SUMMER', 'AUTUMN', 'WINTER'] &&
+        data.day is int && data.day >= 1 && data.day <= 28 &&
+        data.minuteOfDay is number && data.minuteOfDay >= 0 && data.minuteOfDay <= 1650 &&
+        data.weather in ['SUNNY', 'CLOUDY', 'RAINY', 'WINDY'] &&
+        data.activeZone in ['HOMESTEAD'] &&
+        data.playerX is number && data.playerX >= -100 && data.playerX <= 100 &&
+        data.playerZ is number && data.playerZ >= -100 && data.playerZ <= 100 &&
+        data.hp is number && data.hp >= 0 && data.hp <= 250 &&
+        data.maxHp is number && data.maxHp >= 100 && data.maxHp <= 250 &&
+        data.stamina is number && data.stamina >= 0 && data.stamina <= 300 &&
+        data.maxStamina is number && data.maxStamina >= 100 && data.maxStamina <= 300 &&
+        data.hunger is number && data.hunger >= 0 && data.hunger <= 100 &&
+        data.thirst is number && data.thirst >= 0 && data.thirst <= 100 &&
+        data.bodyTempC is number && data.bodyTempC >= -30 && data.bodyTempC <= 70 &&
+        data.sicknessMinutes is number && data.sicknessMinutes >= 0 && data.sicknessMinutes <= 600 &&
+        data.deepSleepBuff is bool &&
+        data.backpackTier is int && data.backpackTier >= 0 && data.backpackTier <= 2 &&
+        data.maxWeightKg is number && data.maxWeightKg >= 100 && data.maxWeightKg <= 300 &&
+        data.activeHotbarIndex is int && data.activeHotbarIndex >= 0 && data.activeHotbarIndex <= 9 &&
+        data.shippingBinGoldPending is int && data.shippingBinGoldPending >= 0 && data.shippingBinGoldPending <= 10000000 &&
+        data.lanternLit is bool &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidInventoryChunk(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.slots is list && data.slots.size() <= 50 &&
+        (data.slots.size() == 0 || data.slots[0] is map) &&
+        data.lostAndFound is list && data.lostAndFound.size() <= 15 &&
+        (data.lostAndFound.size() == 0 || data.lostAndFound[0] is map) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFarmChunk(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.tiles is list && data.tiles.size() <= 200 &&
+        (data.tiles.size() == 0 || data.tiles[0] is map) &&
+        data.nodes is list && data.nodes.size() <= 64 &&
+        (data.nodes.size() == 0 || data.nodes[0] is map) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.txType in ['SELL', 'BUY', 'CRAFT', 'UPGRADE', 'CLINIC_FEE', 'RESCUE_FEE'] &&
+        data.amountGold is int && data.amountGold >= -10000000 && data.amountGold <= 10000000 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 160 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get, list: if false;
+      allow write: if false;
+
+      match /saves/primary {
+        allow get: if isOwner(userId);
+        allow list: if false;
+
+        allow create: if isOwner(userId) &&
+          incoming().keys().hasAll([
+            'userId', 'gold', 'year', 'season', 'day', 'minuteOfDay', 'weather',
+            'activeZone', 'playerX', 'playerZ', 'hp', 'maxHp', 'stamina', 'maxStamina',
+            'hunger', 'thirst', 'bodyTempC', 'sicknessMinutes', 'deepSleepBuff',
+            'backpackTier', 'maxWeightKg', 'activeHotbarIndex', 'shippingBinGoldPending',
+            'lanternLit', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'gold', 'year', 'season', 'day', 'minuteOfDay', 'weather',
+            'activeZone', 'playerX', 'playerZ', 'hp', 'maxHp', 'stamina', 'maxStamina',
+            'hunger', 'thirst', 'bodyTempC', 'sicknessMinutes', 'deepSleepBuff',
+            'backpackTier', 'maxWeightKg', 'activeHotbarIndex', 'shippingBinGoldPending',
+            'lanternLit', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidPrimarySave(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidPrimarySave(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'gold', 'year', 'season', 'day', 'minuteOfDay', 'weather',
+            'activeZone', 'playerX', 'playerZ', 'hp', 'maxHp', 'stamina', 'maxStamina',
+            'hunger', 'thirst', 'bodyTempC', 'sicknessMinutes', 'deepSleepBuff',
+            'backpackTier', 'maxWeightKg', 'activeHotbarIndex', 'shippingBinGoldPending',
+            'lanternLit', 'updatedAt'
+          ]);
+
+        allow delete: if false;
+
+        match /chunks/inventory {
+          allow get: if isOwner(userId);
+          allow list: if false;
+
+          allow create: if isOwner(userId) &&
+            incoming().keys().hasAll(['userId', 'slots', 'lostAndFound', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['userId', 'slots', 'lostAndFound', 'createdAt', 'updatedAt']) &&
+            isValidInventoryChunk(incoming(), userId);
+
+          allow update: if isOwner(userId) &&
+            isValidInventoryChunk(incoming(), userId) &&
+            incoming().userId == existing().userId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['slots', 'lostAndFound', 'updatedAt']);
+
+          allow delete: if false;
+        }
+
+        match /chunks/farm {
+          allow get: if isOwner(userId);
+          allow list: if false;
+
+          allow create: if isOwner(userId) &&
+            incoming().keys().hasAll(['userId', 'tiles', 'nodes', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['userId', 'tiles', 'nodes', 'createdAt', 'updatedAt']) &&
+            isValidFarmChunk(incoming(), userId);
+
+          allow update: if isOwner(userId) &&
+            isValidFarmChunk(incoming(), userId) &&
+            incoming().userId == existing().userId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['tiles', 'nodes', 'updatedAt']);
+
+          allow delete: if false;
+        }
+      }
+
+      match /transactions/{txId} {
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(txId) &&
+          incoming().keys().hasAll(['userId', 'txType', 'amountGold', 'summary', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'txType', 'amountGold', 'summary', 'createdAt']) &&
+          isValidTransaction(incoming(), userId);
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "entities": {
+    "PrimarySave": {
+      "title": "PrimarySave",
+      "description": "Core player profile, 5 vitals, 24-minute time state, position, and tool/backpack tiers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID" },
+        "gold": { "type": "integer", "description": "Wallet gold balance" },
+        "year": { "type": "integer" },
+        "season": { "type": "string", "enum": ["SPRING", "SUMMER", "AUTUMN", "WINTER"] },
+        "day": { "type": "integer" },
+        "minuteOfDay": { "type": "number" },
+        "weather": { "type": "string", "enum": ["SUNNY", "CLOUDY", "RAINY", "WINDY"] },
+        "activeZone": { "type": "string", "enum": ["HOMESTEAD"] },
+        "playerX": { "type": "number" },
+        "playerZ": { "type": "number" },
+        "hp": { "type": "number" },
+        "maxHp": { "type": "number" },
+        "stamina": { "type": "number" },
+        "maxStamina": { "type": "number" },
+        "hunger": { "type": "number" },
+        "thirst": { "type": "number" },
+        "bodyTempC": { "type": "number" },
+        "sicknessMinutes": { "type": "number" },
+        "deepSleepBuff": { "type": "boolean" },
+        "backpackTier": { "type": "integer" },
+        "maxWeightKg": { "type": "number" },
+        "activeHotbarIndex": { "type": "integer" },
+        "shippingBinGoldPending": { "type": "integer" },
+        "lanternLit": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "userId", "gold", "year", "season", "day", "minuteOfDay", "weather",
+        "activeZone", "playerX", "playerZ", "hp", "maxHp", "stamina", "maxStamina",
+        "hunger", "thirst", "bodyTempC", "sicknessMinutes", "deepSleepBuff",
+        "backpackTier", "maxWeightKg", "activeHotbarIndex", "shippingBinGoldPending",
+        "lanternLit", "createdAt", "updatedAt"
+      ]
+    },
+    "InventoryChunk": {
+      "title": "InventoryChunk",
+      "description": "Sharded hotbar, weighted backpack slots, and Clinic Lost & Found recovery entries.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "slots": { "type": "array" },
+        "lostAndFound": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "slots", "lostAndFound", "createdAt", "updatedAt"]
+    },
+    "FarmChunk": {
+      "title": "FarmChunk",
+      "description": "Sharded 1.2m farm grid tiles and active world resource/tent/campfire nodes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "tiles": { "type": "array" },
+        "nodes": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tiles", "nodes", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Immutable append-only gold/economy audit log.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "txType": { "type": "string", "enum": ["SELL", "BUY", "CRAFT", "UPGRADE", "CLINIC_FEE", "RESCUE_FEE"] },
+        "amountGold": { "type": "integer" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "txType", "amountGold", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/saves/primary": {
+      "schema": { "$ref": "#/entities/PrimarySave" },
+      "description": "User's primary save profile and vitals."
+    },
+    "/users/{userId}/saves/primary/chunks/inventory": {
+      "schema": { "$ref": "#/entities/InventoryChunk" },
+      "description": "User's sharded inventory and Lost & Found chunk."
+    },
+    "/users/{userId}/saves/primary/chunks/farm": {
+      "schema": { "$ref": "#/entities/FarmChunk" },
+      "description": "User's sharded farm tiles and world resource/camp nodes."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "User's immutable transaction ledger."
+    }
+  }
+}
