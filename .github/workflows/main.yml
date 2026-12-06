@@ -33,7 +33,7 @@ jobs:
                 "client_info": {
                   "mobilesdk_app_id": "1:123456789000:android:abcdef1234567890",
                   "android_client_info": {
-                    "package_name": "com.example"
+                    "package_name": "com.aistudio.terravale.m4k9xp"
                   }
                 },
                 "api_key": [
