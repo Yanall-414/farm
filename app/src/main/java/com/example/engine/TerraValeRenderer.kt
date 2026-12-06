@@ -166,7 +166,15 @@ class TerraValeRenderer(
         }
 
         renderErrorBoundary.runSafely("CameraAndAtmosphere") {
-            cameraRig.update(dt, snap.playerX, playerY + snap.playerVerticalY * 0.65f, snap.playerZ, snap.cameraMode, elapsedSec)
+            cameraRig.update(
+                dt = dt,
+                playerX = snap.playerX,
+                playerY = playerY + snap.playerVerticalY * 0.65f,
+                playerZ = snap.playerZ,
+                mode = snap.cameraMode,
+                elapsedTimeSec = elapsedSec,
+                terrainHeightAt = { cx, cz -> HomesteadWorld.terrainHeightAt(cx, cz, zone) },
+            )
             atmosphere.update(snap, curSettings, campfires, playerY, elapsedSec)
 
             Matrix.setLookAtM(
@@ -260,7 +268,8 @@ class TerraValeRenderer(
         }
 
         renderErrorBoundary.runSafely("OverlayPass") {
-            if (snap.cameraMode == CameraMode.GRID_MODE && zone == ZoneId.HOMESTEAD) {
+            val showFarmGrid = snap.cameraMode == CameraMode.GRID_MODE || snap.selectedItemDef?.triggersGridMode == true
+            if (showFarmGrid && zone == ZoneId.HOMESTEAD) {
                 sceneDrawer.renderGridHighlights(snap)
             }
             sceneDrawer.renderParticlesPass(particles)

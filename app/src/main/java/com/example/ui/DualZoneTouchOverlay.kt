@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,11 +30,13 @@ import kotlin.math.sqrt
 
 @Composable
 fun DualZoneTouchOverlay(
+    cameraSensitivity: Float,
     onJoystickChange: (Float, Float) -> Unit,
     onCameraOrbit: (deltaYawDeg: Float, deltaPitchDeg: Float) -> Unit,
     onPinchZoom: (scaleFactor: Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val currentSensitivity by rememberUpdatedState(cameraSensitivity.coerceIn(0.4f, 2.4f))
     var touchOrigin by remember { mutableStateOf<Offset?>(null) }
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
     var activeDeflection by remember { mutableStateOf(0f) }
@@ -183,8 +186,8 @@ fun DualZoneTouchOverlay(
                                 val delta = activeChanges[0].positionChange()
                                 if (delta != Offset.Zero) {
                                     onCameraOrbit(
-                                        -delta.x * 0.32f,
-                                        delta.y * 0.14f,
+                                        -delta.x * 0.34f * currentSensitivity,
+                                        delta.y * 0.30f * currentSensitivity,
                                     )
                                 }
                             }

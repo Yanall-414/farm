@@ -128,6 +128,30 @@ internal fun SettingsControlsColumn(
                 )
             }
         }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_camera_sensitivity),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = HarvestGold,
+                )
+                Text(
+                    text = "${(settings.cameraSensitivity * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ParchmentLight,
+                )
+            }
+            Slider(
+                value = settings.cameraSensitivity.coerceIn(0.4f, 2.4f),
+                onValueChange = { v -> onUpdateSettings { it.copy(cameraSensitivity = v.coerceIn(0.4f, 2.4f)) } },
+                valueRange = 0.4f..2.4f,
+                modifier = Modifier.testTag("slider_camera_sensitivity"),
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("${stringResource(R.string.settings_audio_master)}: ${(settings.masterVolume * 100).toInt()}%", color = ParchmentLight)

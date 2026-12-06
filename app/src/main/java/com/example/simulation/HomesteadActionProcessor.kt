@@ -60,10 +60,8 @@ class HomesteadActionProcessor(
 
     fun recalculateDerived(snap: GameStateSnapshot): GameStateSnapshot {
         val socialReady = socialManager.ensureInitialized(snap)
-        val def = socialReady.selectedItemDef
-        val cameraMode = if (socialReady.activeZone == ZoneId.HOMESTEAD && def?.triggersGridMode == true) CameraMode.GRID_MODE else CameraMode.ORBIT
         return socialReady.copy(
-            cameraMode = cameraMode,
+            cameraMode = CameraMode.ORBIT,
             contextualAction = ContextualActionResolver.resolve(socialReady),
             totalWeightKg = inventoryManager.totalWeightKg(socialReady.slots),
             inHotSprings = ZoneWorldBuilder.isInHotSprings(socialReady.activeZone, socialReady.playerX, socialReady.playerZ),

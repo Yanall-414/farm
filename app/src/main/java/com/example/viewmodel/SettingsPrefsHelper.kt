@@ -17,6 +17,7 @@ internal object SettingsPrefsHelper {
         return GameSettings(
             graphicsQuality = quality,
             targetFpsMode = TargetFpsMode.fromRaw(prefs.getString("fps", null)),
+            cameraSensitivity = prefs.getFloat("cameraSensitivity", 1.0f).coerceIn(0.4f, 2.4f),
             masterVolume = prefs.getFloat("masterVol", 0.85f),
             sfxVolume = prefs.getFloat("sfxVol", 0.90f),
             musicVolume = prefs.getFloat("musicVol", 0.55f),
@@ -34,6 +35,7 @@ internal object SettingsPrefsHelper {
         prefs.edit()
             .putString("graphics", updated.graphicsQuality.name)
             .putString("fps", updated.targetFpsMode.name)
+            .putFloat("cameraSensitivity", updated.cameraSensitivity.coerceIn(0.4f, 2.4f))
             .putFloat("masterVol", updated.masterVolume)
             .putFloat("sfxVol", updated.sfxVolume)
             .putFloat("musicVol", updated.musicVolume)

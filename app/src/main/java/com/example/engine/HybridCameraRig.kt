@@ -31,11 +31,11 @@ class HybridCameraRig {
 
     fun addOrbitDrag(deltaYawDeg: Float, deltaPitchDeg: Float = 0f) {
         yawDeg = normalizeDegrees(yawDeg + deltaYawDeg)
-        pitchOffsetDeg = (pitchOffsetDeg + deltaPitchDeg).coerceIn(-12f, 18f)
-        // Store flick velocity for smooth inertial glide on finger release
+        pitchOffsetDeg = (pitchOffsetDeg + deltaPitchDeg).coerceIn(MIN_PITCH_OFFSET_DEG, MAX_PITCH_OFFSET_DEG)
+        // Store flick velocity for smooth inertial glide on finger release (horizontal, vertical & diagonal)
         val targetYawVel = (deltaYawDeg * 24f).coerceIn(-340f, 340f)
         orbitVelDeg = orbitVelDeg * 0.45f + targetYawVel * 0.55f
-        val targetPitchVel = (deltaPitchDeg * 16f).coerceIn(-120f, 120f)
+        val targetPitchVel = (deltaPitchDeg * 20f).coerceIn(-240f, 240f)
         pitchVelDeg = pitchVelDeg * 0.45f + targetPitchVel * 0.55f
     }
 
@@ -59,6 +59,7 @@ class HybridCameraRig {
         playerZ: Float,
         mode: CameraMode,
         elapsedTimeSec: Float,
+        terrainHeightAt: ((Float, Float) -> Float)? = null,
     ) {
         val safeDt = dt.coerceIn(0.001f, 0.05f)
         if (abs(orbitVelDeg) > 0.25f) {
@@ -68,13 +69,13 @@ class HybridCameraRig {
             orbitVelDeg = 0f
         }
         if (abs(pitchVelDeg) > 0.15f) {
-            pitchOffsetDeg = (pitchOffsetDeg + pitchVelDeg * safeDt).coerceIn(-12f, 18f)
-            pitchVelDeg *= exp(-safeDt * 9.5f)
+            pitchOffsetDeg = (pitchOffsetDeg + pitchVelDeg * safeDt).coerceIn(MIN_PITCH_OFFSET_DEG, MAX_PITCH_OFFSET_DEG)
+            pitchVelDeg *= exp(-safeDt * 8.5f)
         } else {
             pitchVelDeg = 0f
         }
 
-        val targetBlend = if (mode == CameraMode.GRID_MODE) 1f else 0f
+        val targetBlend = 0f
         val alpha = 1f - exp(-safeDt * 11.5f)
         gridBlend += (targetBlend - gridBlend) * alpha
 
@@ -82,14 +83,11 @@ class HybridCameraRig {
         smoothTargetY += ((playerY + 1.10f) - smoothTargetY) * alpha
         smoothTargetZ += (playerZ - smoothTargetZ) * alpha
 
-        val pitchRad = Math.toRadians(pitchOffsetDeg.toDouble()).toFloat()
-        val orbitDist = (5.4f * cos(pitchRad * 0.65f)).coerceIn(3.8f, 6.2f) * zoomFactor
-        val orbitHeight = (2.8f + sin(pitchRad) * 2.1f).coerceIn(1.3f, 5.2f) * zoomFactor
-        val gridDist = 6.2f * zoomFactor
-        val gridHeight = 6.4f * zoomFactor
-
-        val dist = orbitDist + (gridDist - orbitDist) * gridBlend
-        val height = orbitHeight + (gridHeight - orbitHeight) * gridBlend
+        val elevDeg = (BASE_ELEVATION_DEG + pitchOffsetDeg).coerceIn(-36f, 84f)
+        val elevRad = Math.toRadians(elevDeg.toDouble()).toFloat()
+        val orbitRadius = 6.1f * zoomFactor
+        val dist = (orbitRadius * cos(elevRad)).coerceAtLeast(0.45f * zoomFactor)
+        val height = orbitRadius * sin(elevRad)
 
         val rad = Math.toRadians(yawDeg.toDouble())
         var sx = 0f
@@ -102,12 +100,20 @@ class HybridCameraRig {
             shakeAmplitude = 0f
         }
 
-        camPos[0] = smoothTargetX - sin(rad).toFloat() * dist + sx
-        camPos[1] = smoothTargetY + height + sy
-        camPos[2] = smoothTargetZ - cos(rad).toFloat() * dist
+        val rawCamX = smoothTargetX - sin(rad).toFloat() * dist + sx
+        val rawCamZ = smoothTargetZ - cos(rad).toFloat() * dist
+        val desiredCamY = smoothTargetY + height + sy
+        val terrainFloor = terrainHeightAt?.invoke(rawCamX, rawCamZ) ?: (playerY - 0.1f)
+        val minCamY = maxOf(playerY + 0.25f, terrainFloor + 0.35f)
+        val finalCamY = maxOf(desiredCamY, minCamY)
+        val lookUpLift = (minCamY - desiredCamY).coerceAtLeast(0f)
+
+        camPos[0] = rawCamX
+        camPos[1] = finalCamY
+        camPos[2] = rawCamZ
 
         lookTarget[0] = smoothTargetX + sx * 0.4f
-        lookTarget[1] = smoothTargetY - gridBlend * 0.55f + sy * 0.4f
+        lookTarget[1] = smoothTargetY + lookUpLift + sy * 0.4f
         lookTarget[2] = smoothTargetZ
     }
 
@@ -115,5 +121,11 @@ class HybridCameraRig {
         var d = deg % 360f
         if (d < 0f) d += 360f
         return d
+    }
+
+    companion object {
+        const val BASE_ELEVATION_DEG = 26f
+        const val MIN_PITCH_OFFSET_DEG = -62f
+        const val MAX_PITCH_OFFSET_DEG = 58f
     }
 }

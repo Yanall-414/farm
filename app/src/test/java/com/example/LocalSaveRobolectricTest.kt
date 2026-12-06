@@ -111,6 +111,7 @@ class LocalSaveRobolectricTest {
                 rainShaderEnabled = false,
                 grassDensity = com.example.domain.GrassDensity.STANDARD,
                 ssaoAndBloomEnabled = true,
+                cameraSensitivity = 1.85f,
             )
         com.example.viewmodel.SettingsPrefsHelper.save(prefs, saved)
 
@@ -123,5 +124,6 @@ class LocalSaveRobolectricTest {
         assertEquals(true, reloaded.volumetricRaysEnabled)
         assertEquals(com.example.domain.GrassDensity.STANDARD, reloaded.grassDensity)
         assertEquals(true, reloaded.ssaoAndBloomEnabled)
+        assertEquals(1.85f, reloaded.cameraSensitivity, 0.001f)
     }
 }

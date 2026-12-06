@@ -76,24 +76,26 @@ internal fun GlassHotbarStrip(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier,
     ) {
+        val gridAssistActive = snapshot.cameraMode == CameraMode.GRID_MODE ||
+            (snapshot.activeZone == com.example.domain.ZoneId.HOMESTEAD && snapshot.selectedItemDef?.triggersGridMode == true)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
                 .glassPanel(
                     shape = RoundedCornerShape(999.dp),
-                    borderColor = if (snapshot.cameraMode == CameraMode.GRID_MODE) EmeraldBright.copy(alpha = 0.72f) else GlassBorderSubtle,
+                    borderColor = if (gridAssistActive) EmeraldBright.copy(alpha = 0.72f) else GlassBorderSubtle,
                 )
                 .padding(horizontal = 9.dp, vertical = 2.dp),
         ) {
-            if (snapshot.cameraMode == CameraMode.GRID_MODE) {
+            if (gridAssistActive) {
                 Icon(Icons.Rounded.GridOn, null, tint = EmeraldBright, modifier = Modifier.size(11.dp))
             }
             Text(
-                text = if (snapshot.cameraMode == CameraMode.GRID_MODE) stringResource(R.string.hud_grid_mode)
+                text = if (gridAssistActive) "${stringResource(R.string.hud_orbit_mode)} • Grid"
                 else stringResource(R.string.hud_orbit_mode),
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = if (snapshot.cameraMode == CameraMode.GRID_MODE) EmeraldBright else TextSubtleLight,
+                color = if (gridAssistActive) EmeraldBright else TextSubtleLight,
             )
         }
 

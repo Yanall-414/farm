@@ -44,6 +44,7 @@ import kotlin.math.roundToInt
 @Composable
 fun GameHud(
     snapshot: GameStateSnapshot,
+    cameraSensitivity: Float,
     fpsFlow: StateFlow<Int>,
     projectedIndicatorsFlow: StateFlow<List<ProjectedIndicator>>,
     onJoystickChange: (Float, Float) -> Unit,
@@ -60,6 +61,7 @@ fun GameHud(
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         DualZoneTouchOverlay(
+            cameraSensitivity = cameraSensitivity,
             onJoystickChange = onJoystickChange,
             onCameraOrbit = onCameraOrbit,
             onPinchZoom = onPinchZoom,

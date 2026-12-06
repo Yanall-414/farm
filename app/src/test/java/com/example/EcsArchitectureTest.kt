@@ -113,4 +113,44 @@ class EcsArchitectureTest {
         rig.adjustZoomMultiplier(0.1f)
         assertEquals(1.55f, rig.zoomFactor, 0.001f)
     }
+
+    @Test
+    fun `camera mode remains free 360 orbit even when farming tools are equipped`() {
+        val processor = com.example.simulation.HomesteadActionProcessor(
+            inventoryManager = com.example.simulation.InventoryManager(),
+            vitalsManager = com.example.simulation.VitalsManager(),
+            timeManager = com.example.simulation.TimeManager(),
+        )
+        val snapWithHoe = GameStateSnapshot(
+            activeZone = ZoneId.HOMESTEAD,
+            slots = com.example.domain.ItemDatabase.starterSlots(),
+            activeHotbarIndex = 0, // hoe_primitive (triggersGridMode = true)
+        )
+        assertEquals(true, snapWithHoe.selectedItemDef?.triggersGridMode)
+        val derived = processor.recalculateDerived(snapWithHoe)
+        assertEquals(com.example.domain.CameraMode.ORBIT, derived.cameraMode)
+
+        val rig = HybridCameraRig()
+        rig.addOrbitDrag(380f, 5f)
+        assertEquals(45f, rig.yawDeg, 0.01f)
+        rig.addOrbitDrag(-90f, -10f)
+        assertEquals(315f, rig.yawDeg, 0.01f)
+    }
+
+    @Test
+    fun `camera supports full vertical and diagonal rotation without terrain clipping`() {
+        val rig = HybridCameraRig()
+        // Diagonal up-right drag: yaw decreases & pitch decreases (looks upward)
+        rig.addOrbitDrag(-30f, -45f)
+        rig.update(0.05f, 0f, 0f, 0f, com.example.domain.CameraMode.ORBIT, 1f) { _, _ -> 0f }
+        assertTrue(rig.pitchOffsetDeg < -45f)
+        assertTrue(rig.camPos[1] >= 0.35f) // stays above ground
+        assertTrue(rig.lookTarget[1] > rig.camPos[1]) // camera tilts upward to look at sky/canopy
+
+        // Diagonal down-left drag: yaw increases & pitch increases (overhead view)
+        rig.addOrbitDrag(45f, 110f)
+        rig.update(0.05f, 0f, 0f, 0f, com.example.domain.CameraMode.ORBIT, 1f) { _, _ -> 0f }
+        assertEquals(HybridCameraRig.MAX_PITCH_OFFSET_DEG, rig.pitchOffsetDeg, 0.01f)
+        assertTrue(rig.camPos[1] > 5.5f)
+    }
 }

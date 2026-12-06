@@ -270,6 +270,7 @@ private fun TerraValeGameScreen(
 
                     GameHud(
                         snapshot = snapshot,
+                        cameraSensitivity = settings.cameraSensitivity,
                         fpsFlow = viewModel.fpsFlow,
                         projectedIndicatorsFlow = viewModel.projectedIndicators,
                         onJoystickChange = { x, y -> viewModel.setJoystickInput(x, y) },

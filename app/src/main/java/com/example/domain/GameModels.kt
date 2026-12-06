@@ -366,6 +366,7 @@ data class FloatingIndicator(
 data class GameSettings(
     val graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH,
     val targetFpsMode: TargetFpsMode = TargetFpsMode.UNLIMITED,
+    val cameraSensitivity: Float = 1.0f,
     val masterVolume: Float = 0.85f,
     val sfxVolume: Float = 0.90f,
     val musicVolume: Float = 0.55f,
