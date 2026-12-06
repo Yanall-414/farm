@@ -4,7 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GridOn
@@ -29,6 +31,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,47 +73,72 @@ internal fun VirtualJoystick(
     modifier: Modifier = Modifier,
 ) {
     var knobOffset by remember { mutableStateOf(Offset.Zero) }
-    val maxRadiusPx = 92f
+    var activeTouch by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
-            .size(116.dp)
+            .size(124.dp)
             .clip(CircleShape)
-            .background(WarmWood.copy(alpha = 0.55f))
-            .border(1.5.dp, OutlineEarth.copy(alpha = 0.85f), CircleShape)
+            .background(WarmWood.copy(alpha = if (activeTouch) 0.72f else 0.56f))
+            .border(
+                width = if (activeTouch) 2.dp else 1.5.dp,
+                color = if (activeTouch) HarvestGold.copy(alpha = 0.9f) else OutlineEarth.copy(alpha = 0.85f),
+                shape = CircleShape,
+            )
             .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragEnd = {
-                        knobOffset = Offset.Zero
-                        onJoystickChange(0f, 0f)
-                    },
-                    onDragCancel = {
-                        knobOffset = Offset.Zero
-                        onJoystickChange(0f, 0f)
-                    },
-                ) { change, dragAmount ->
-                    change.consume()
-                    val cand = knobOffset + dragAmount
-                    val len = sqrt(cand.x * cand.x + cand.y * cand.y)
-                    knobOffset = if (len > maxRadiusPx) {
-                        Offset(cand.x * maxRadiusPx / len, cand.y * maxRadiusPx / len)
-                    } else cand
-                    onJoystickChange(knobOffset.x / maxRadiusPx, knobOffset.y / maxRadiusPx)
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    activeTouch = true
+                    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+                    val maxRadiusPx = size.width * 0.38f
+
+                    fun pushPosition(pos: Offset) {
+                        val delta = pos - center
+                        val len = sqrt(delta.x * delta.x + delta.y * delta.y)
+                        val clamped = if (len > maxRadiusPx) {
+                            Offset(delta.x * maxRadiusPx / len, delta.y * maxRadiusPx / len)
+                        } else delta
+                        knobOffset = clamped
+                        onJoystickChange(clamped.x / maxRadiusPx, clamped.y / maxRadiusPx)
+                    }
+
+                    pushPosition(down.position)
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            change.consume()
+                            break
+                        }
+                        change.consume()
+                        pushPosition(change.position)
+                    }
+                    activeTouch = false
+                    knobOffset = Offset.Zero
+                    onJoystickChange(0f, 0f)
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
-                color = HarvestGold.copy(alpha = 0.85f),
+                color = ParchmentLight.copy(alpha = 0.25f),
+                radius = 46.dp.toPx(),
+                center = center,
+                style = Stroke(width = 1.6f),
+            )
+            if (activeTouch) {
+                drawCircle(
+                    color = HarvestGold.copy(alpha = 0.22f),
+                    radius = 28.dp.toPx(),
+                    center = center + knobOffset,
+                )
+            }
+            drawCircle(
+                color = HarvestGold.copy(alpha = if (activeTouch) 0.95f else 0.82f),
                 radius = 22.dp.toPx(),
                 center = center + knobOffset,
-            )
-            drawCircle(
-                color = ParchmentLight.copy(alpha = 0.35f),
-                radius = 44.dp.toPx(),
-                center = center,
-                style = Stroke(width = 1.5f),
             )
         }
     }
@@ -123,7 +151,7 @@ internal fun HotbarPanel(
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(
-            color = if (snapshot.cameraMode == CameraMode.GRID_MODE) ForestDeep.copy(alpha = 0.9f) else WarmWood.copy(alpha = 0.78f),
+            color = if (snapshot.cameraMode == CameraMode.GRID_MODE) ForestDeep.copy(alpha = 0.92f) else WarmWood.copy(alpha = 0.80f),
             shape = RoundedCornerShape(999.dp),
             modifier = Modifier.border(
                 1.dp,
@@ -176,20 +204,19 @@ internal fun HotbarPanel(
                             .padding(3.dp),
                     ) {
                         if (def != null) {
-                            Box(
+                            ItemIconCanvas(
+                                def = def,
                                 modifier = Modifier
-                                    .size(14.dp)
-                                    .align(Alignment.TopStart)
-                                    .clip(CircleShape)
-                                    .background(Color(def.accentHex)),
+                                    .size(28.dp)
+                                    .align(Alignment.TopCenter),
                             )
                             Text(
                                 text = def.name.take(5),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
                                 color = ParchmentLight,
                                 maxLines = 1,
                                 overflow = TextOverflow.Clip,
-                                modifier = Modifier.align(Alignment.Center),
+                                modifier = Modifier.align(Alignment.BottomStart),
                             )
                             if (slot.quality.badgeShort.isNotEmpty()) {
                                 Text(
@@ -242,10 +269,12 @@ internal fun HotbarPanel(
 internal fun ActionControlCluster(
     snapshot: GameStateSnapshot,
     onPrimaryAction: () -> Unit,
+    onSecondaryAction: () -> Unit,
     onToggleSprint: () -> Unit,
     onToggleLockOn: () -> Unit,
     onZoomChange: (Float) -> Unit,
 ) {
+    val act = snapshot.contextualAction
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Surface(
@@ -306,29 +335,50 @@ internal fun ActionControlCluster(
             }
         }
 
-        val act = snapshot.contextualAction
-        Button(
-            onClick = onPrimaryAction,
-            enabled = act.enabled,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (act.enabled) HarvestGold else WarmWoodSurface,
-                contentColor = if (act.enabled) WarmWood else ParchmentMuted,
-                disabledContainerColor = WarmWoodSurface.copy(alpha = 0.6f),
-                disabledContentColor = ParchmentMuted.copy(alpha = 0.55f),
-            ),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .height(54.dp)
-                .width(164.dp)
-                .border(1.5.dp, if (act.enabled) ParchmentLight.copy(alpha = 0.5f) else OutlineEarth, RoundedCornerShape(16.dp))
-                .testTag("primary_action_button"),
-        ) {
-            Text(
-                text = act.label,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (act.secondaryLabel != null) {
+                OutlinedButton(
+                    onClick = onSecondaryAction,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(54.dp)
+                        .border(1.2.dp, CrystalCyan.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+                        .testTag("secondary_action_button"),
+                ) {
+                    Icon(Icons.Default.CardGiftcard, null, tint = CrystalCyan, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = act.secondaryLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ParchmentLight,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Button(
+                onClick = onPrimaryAction,
+                enabled = act.enabled,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (act.enabled) HarvestGold else WarmWoodSurface,
+                    contentColor = if (act.enabled) WarmWood else ParchmentMuted,
+                    disabledContainerColor = WarmWoodSurface.copy(alpha = 0.6f),
+                    disabledContentColor = ParchmentMuted.copy(alpha = 0.55f),
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .height(56.dp)
+                    .width(176.dp)
+                    .border(1.5.dp, if (act.enabled) ParchmentLight.copy(alpha = 0.55f) else OutlineEarth, RoundedCornerShape(16.dp))
+                    .testTag("primary_action_button"),
+            ) {
+                Text(
+                    text = act.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

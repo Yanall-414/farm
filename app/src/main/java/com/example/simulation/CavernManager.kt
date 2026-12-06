@@ -34,7 +34,6 @@ class CavernManager(
         val rng = Random(f * 1009 + absDay * 37)
         val nodes = mutableListOf<WorldNode>()
 
-        // Exit ladder back to Northern Peaks
         nodes += WorldNode("cave_exit_$f", NodeKind.PORTAL_GATE, 0f, -13.5f, 999, 999, portalTarget = "NORTHERN_PEAKS")
         if (f == 1 || f % 5 == 0) {
             nodes += WorldNode("cave_pool_$f", NodeKind.FISHING_SPOT, 8.5f, -7.5f, 999, 999, 1.0f, portalTarget = "CAVERN_POOL")
@@ -53,14 +52,9 @@ class CavernManager(
                 else -> 2
             }
             nodes += WorldNode(
-                id = "crock_${f}_$i",
-                kind = NodeKind.CAVE_ROCK,
-                x = rx,
-                z = rz,
-                hp = hp,
-                maxHp = hp,
-                scale = 0.85f + rng.nextFloat() * 0.45f,
-                oreVariant = oreVariant,
+                id = "crock_${f}_$i", kind = NodeKind.CAVE_ROCK,
+                x = rx, z = rz, hp = hp, maxHp = hp,
+                scale = 0.85f + rng.nextFloat() * 0.45f, oreVariant = oreVariant,
             )
         }
 
@@ -69,47 +63,39 @@ class CavernManager(
             val kind = rollMonsterForFloor(f, rng)
             val arch = ExplorationCatalog.monsters[kind]!!
             MonsterEntity(
-                id = "mon_${f}_$i",
-                kind = kind,
-                x = (rng.nextFloat() - 0.5f) * 20f,
-                z = -3f + rng.nextFloat() * 14f,
-                yawDeg = rng.nextFloat() * 360f,
-                hp = arch.maxHp,
-                maxHp = arch.maxHp,
+                id = "mon_${f}_$i", kind = kind,
+                x = (rng.nextFloat() - 0.5f) * 20f, z = -3f + rng.nextFloat() * 14f,
+                yawDeg = rng.nextFloat() * 360f, hp = arch.maxHp, maxHp = arch.maxHp,
             )
         }
         return CavernFloorLayout(f, nodes, monsters)
+    }
+
+    fun rollGeodeDropForFloor(floor: Int, rng: Random = Random.Default): String? {
+        if (rng.nextFloat() >= 0.24f) return null
+        return when {
+            floor >= 22 && rng.nextFloat() < 0.25f -> "geode_omni"
+            floor >= 31 -> "geode_magma"
+            floor >= 16 -> "geode_frozen"
+            else -> "geode_regular"
+        }
     }
 
     private fun rollOreForFloor(floor: Int, rng: Random): String {
         val r = rng.nextFloat()
         return when (CavernBiome.forFloor(floor)) {
             CavernBiome.COPPER_CLAY -> when {
-                r < 0.30f -> "copper_ore"
-                r < 0.46f -> "coal"
-                r < 0.58f -> "quartz"
-                else -> "stone"
+                r < 0.30f -> "copper_ore"; r < 0.46f -> "coal"; r < 0.58f -> "quartz"; else -> "stone"
             }
             CavernBiome.IRON_ICE -> when {
-                r < 0.32f -> "iron_ore"
-                r < 0.52f -> "coal"
-                r < 0.62f -> "aquamarine"
-                else -> "stone"
+                r < 0.32f -> "iron_ore"; r < 0.52f -> "coal"; r < 0.62f -> "aquamarine"; else -> "stone"
             }
             CavernBiome.SILVER_CRYSTAL -> when {
-                r < 0.32f -> "silver_ore"
-                r < 0.44f -> "amethyst"
-                r < 0.56f -> "topaz"
-                r < 0.70f -> "coal"
-                else -> "stone"
+                r < 0.32f -> "silver_ore"; r < 0.44f -> "amethyst"; r < 0.56f -> "topaz"; r < 0.70f -> "coal"; else -> "stone"
             }
             CavernBiome.GOLD_LAVA -> when {
-                floor >= 55 && r < 0.18f -> "iridium_ore"
-                r < 0.36f -> "gold_ore"
-                r < 0.46f -> "ruby"
-                r < 0.56f -> "emerald"
-                r < 0.64f -> "diamond"
-                else -> "stone"
+                floor >= 55 && r < 0.18f -> "iridium_ore"; r < 0.36f -> "gold_ore"
+                r < 0.46f -> "ruby"; r < 0.56f -> "emerald"; r < 0.64f -> "diamond"; else -> "stone"
             }
         }
     }
@@ -128,9 +114,7 @@ class CavernManager(
         val alive = snap.activeMonsters.filter { it.isAlive }
         if (alive.isEmpty()) return snap.copy(lockOnTargetId = null, statusBanner = "No hostile targets nearby")
         val sorted = alive.sortedBy { snap.distanceTo(it.x, it.z) }
-        val next = if (snap.lockOnTargetId == null) {
-            sorted.firstOrNull()
-        } else {
+        val next = if (snap.lockOnTargetId == null) sorted.firstOrNull() else {
             val idx = sorted.indexOfFirst { it.id == snap.lockOnTargetId }
             if (idx < 0) sorted.firstOrNull() else sorted.getOrNull(idx + 1)
         }
@@ -171,8 +155,7 @@ class CavernManager(
             )
             return ActionOutcome(
                 snapshot = recalculate(snap.copy(slots = nextSlots, activeArrows = snap.activeArrows + arrow)),
-                cues = listOf(AudioCue.UI_TAP to true),
-                triggerSwing = true,
+                cues = listOf(AudioCue.UI_TAP to true), triggerSwing = true,
             )
         }
 
@@ -183,9 +166,7 @@ class CavernManager(
             m.isAlive && snap.distanceTo(m.x, m.z) <= hitRange &&
                 (def.id == "sword_sun" || lockMon == null || m.id == lockMon.id || snap.distanceTo(m.x, m.z) <= 2.2f)
         }
-        if (targets.isEmpty()) {
-            return ActionOutcome(snap, cues = listOf(AudioCue.HOE_TILL to false), triggerSwing = true)
-        }
+        if (targets.isEmpty()) return ActionOutcome(snap, cues = listOf(AudioCue.HOE_TILL to false), triggerSwing = true)
 
         var workingSlots = snap.slots
         var workingNodes = snap.cavernNodes
@@ -194,15 +175,13 @@ class CavernManager(
         var firstHit: MonsterEntity? = null
 
         val updatedMonsters = snap.activeMonsters.map { m ->
-            if (m.id !in targetIds) m
-            else {
+            if (m.id !in targetIds) m else {
                 firstHit = firstHit ?: m
                 val dmg = Random.nextInt(def.weaponMinDmg, def.weaponMaxDmg + 1)
                 val newHp = (m.hp - dmg).coerceAtLeast(0)
                 popups += WorldPopupEffect(m.x, 1.4f, m.z, "-$dmg", 0xFFF06458)
                 if (newHp == 0) {
-                    val arch = ExplorationCatalog.monsters[m.kind]
-                    arch?.lootTable?.forEach { (itemId, qty) ->
+                    ExplorationCatalog.monsters[m.kind]?.lootTable?.forEach { (itemId, qty) ->
                         val res = inventoryManager.addItem(workingSlots, itemId, qty)
                         if (res.second) {
                             workingSlots = res.first
@@ -218,21 +197,14 @@ class CavernManager(
             }
         }
         val clearLock = updatedMonsters.none { it.id == snap.lockOnTargetId && it.isAlive }
-        val fx = firstHit?.x ?: snap.playerX
-        val fz = firstHit?.z ?: snap.playerZ
+        val fx = firstHit?.x ?: snap.playerX; val fz = firstHit?.z ?: snap.playerZ
         return ActionOutcome(
             snapshot = recalculate(
-                snap.copy(
-                    slots = workingSlots,
-                    cavernNodes = workingNodes,
-                    activeMonsters = updatedMonsters,
-                    lockOnTargetId = if (clearLock) null else snap.lockOnTargetId,
-                )
+                snap.copy(slots = workingSlots, cavernNodes = workingNodes, activeMonsters = updatedMonsters, lockOnTargetId = if (clearLock) null else snap.lockOnTargetId)
             ),
             spatialCue = Triple(AudioCue.MONSTER_HIT, fx, fz),
             impact = ImpactEvent(fx, 0.9f, fz, 0.96f, 0.35f, 0.35f, 16, 0.18f),
-            popups = popups,
-            triggerSwing = true,
+            popups = popups, triggerSwing = true,
         )
     }
 
@@ -257,24 +229,17 @@ class CavernManager(
         var hitCue: Triple<AudioCue, Float, Float>? = null
 
         val survivingMonsters = snap.activeMonsters.map { m ->
-            if (!m.isAlive) m else {
-                val nextFlash = (m.hitFlashSec - dtSec).coerceAtLeast(0f)
-                val nextCd = (m.attackCooldownSec - dtSec).coerceAtLeast(0f)
-                m.copy(hitFlashSec = nextFlash, attackCooldownSec = nextCd)
-            }
+            if (!m.isAlive) m else m.copy(
+                hitFlashSec = (m.hitFlashSec - dtSec).coerceAtLeast(0f),
+                attackCooldownSec = (m.attackCooldownSec - dtSec).coerceAtLeast(0f),
+            )
         }.toMutableList()
 
-        // Arrow projectile updates
         val remainingArrows = mutableListOf<ProjectileArrow>()
         for (arr in snap.activeArrows) {
-            val nx = arr.x + arr.vx * dtSec
-            val nz = arr.z + arr.vz * dtSec
-            val nl = arr.lifeSec - dtSec
+            val nx = arr.x + arr.vx * dtSec; val nz = arr.z + arr.vz * dtSec; val nl = arr.lifeSec - dtSec
             if (nl <= 0f || nx !in -15.5f..15.5f || nz !in -15.5f..15.5f) continue
-
-            val hitIdx = survivingMonsters.indexOfFirst { m ->
-                m.isAlive && hypot(m.x - nx, m.z - nz) <= 0.85f
-            }
+            val hitIdx = survivingMonsters.indexOfFirst { m -> m.isAlive && hypot(m.x - nx, m.z - nz) <= 0.85f }
             if (hitIdx >= 0) {
                 val m = survivingMonsters[hitIdx]
                 val newHp = (m.hp - arr.damage).coerceAtLeast(0)
@@ -290,26 +255,26 @@ class CavernManager(
                     }
                 }
                 survivingMonsters[hitIdx] = m.copy(hp = newHp, hitFlashSec = 0.22f)
-            } else {
-                remainingArrows += arr.copy(x = nx, z = nz, lifeSec = nl)
-            }
+            } else remainingArrows += arr.copy(x = nx, z = nz, lifeSec = nl)
         }
 
-        // Monster chase & melee attack
         var dmgTaken = 0f
         for (i in survivingMonsters.indices) {
             val m = survivingMonsters[i]
             if (!m.isAlive) continue
             val arch = ExplorationCatalog.monsters[m.kind] ?: continue
-            val dx = snap.playerX - m.x
-            val dz = snap.playerZ - m.z
+            val dx = snap.playerX - m.x; val dz = snap.playerZ - m.z
             val dist = sqrt(dx * dx + dz * dz).coerceAtLeast(0.01f)
             if (dist <= arch.aggroRange) {
                 val yaw = Math.toDegrees(atan2(dx.toDouble(), dz.toDouble())).toFloat()
                 if (dist > 1.35f) {
-                    val mx = (m.x + (dx / dist) * arch.moveSpeed * dtSec).coerceIn(-14.5f, 14.5f)
-                    val mz = (m.z + (dz / dist) * arch.moveSpeed * dtSec).coerceIn(-14.5f, 14.5f)
-                    survivingMonsters[i] = m.copy(x = mx, z = mz, yawDeg = yaw)
+                    val resolved = ZoneWorldBuilder.resolveCollision(
+                        ZoneId.CAVERN,
+                        m.x + (dx / dist) * arch.moveSpeed * dtSec,
+                        m.z + (dz / dist) * arch.moveSpeed * dtSec,
+                        workingNodes, radius = 0.42f,
+                    )
+                    survivingMonsters[i] = m.copy(x = resolved.first, z = resolved.second, yawDeg = yaw)
                 } else if (m.attackCooldownSec <= 0f) {
                     val mitigated = arch.attackDamage * (1f - snap.armorReductionFraction)
                     dmgTaken += mitigated

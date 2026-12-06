@@ -102,14 +102,17 @@ class LivestockManager(
         if (currentCount >= cap) return null
 
         val idx = snap.animals.size + 1
-        val baseX = if (species.building == BuildingKind.COOP) COOP_X + 1.5f else BARN_X - 1.5f
-        val baseZ = -13.8f + (idx % 3) * 0.9f
+        val baseX = if (species.building == BuildingKind.COOP) COOP_X + 2.5f else BARN_X - 2.0f
+        val baseZ = -13.2f + (idx % 3) * 0.9f
+        val safe = ZoneWorldBuilder.resolveCollision(
+            ZoneId.HOMESTEAD, baseX + ((idx % 4) - 1.5f) * 1.1f, baseZ,
+            snap.worldNodes, snap.farmTiles, snap.fruitTrees, radius = 0.45f,
+            greenhouseRestored = snap.greenhouseRestored,
+        )
         val animal = FarmAnimalState(
             id = "anim_${species.name.lowercase()}_${System.currentTimeMillis() % 100000}_$idx",
-            species = species,
-            name = "${species.displayName} #$idx",
-            x = baseX + ((idx % 4) - 1.5f) * 1.1f,
-            z = baseZ,
+            species = species, name = "${species.displayName} #$idx",
+            x = safe.first, z = safe.second,
         )
         val next = snap.copy(
             gold = snap.gold - species.buyPrice,
@@ -138,19 +141,14 @@ class LivestockManager(
         var fedCount = 0
         val nextAnimals = snap.animals.map { a ->
             if (a.fedToday) a
-            else if (hayInSilo > 0) {
-                hayInSilo--; fedCount++
-                a.copy(fedToday = true)
-            } else if (inventoryManager.countItem(workingSlots, "hay") > 0) {
+            else if (hayInSilo > 0) { hayInSilo--; fedCount++; a.copy(fedToday = true) }
+            else if (inventoryManager.countItem(workingSlots, "hay") > 0) {
                 workingSlots = inventoryManager.removeItem(workingSlots, "hay", 1).first
-                fedCount++
-                a.copy(fedToday = true)
+                fedCount++; a.copy(fedToday = true)
             } else a
         }
         return snap.copy(
-            slots = workingSlots,
-            siloHay = hayInSilo,
-            animals = nextAnimals,
+            slots = workingSlots, siloHay = hayInSilo, animals = nextAnimals,
             statusBanner = if (fedCount > 0) "Fed $fedCount animal(s)!" else "All animals fed or need Hay!",
         )
     }
@@ -182,15 +180,12 @@ class LivestockManager(
                 val nextAnimals = snap.animals.map { if (it.id == animalId) updatedAnimal else it }
                 return ActionOutcome(
                     snapshot = snap.copy(animals = nextAnimals, statusBanner = "Buy $toolName in Ranch Shop to collect from ${animal.name}!"),
-                    popups = popups,
-                    bannerDurationSec = 2.6f,
+                    popups = popups, bannerDurationSec = 2.6f,
                 )
             }
             val itemId = if (animal.largeProduct) animal.species.largeProduceId else animal.species.produceId
             val (afterAdd, added) = inventoryManager.addItem(workingSlots, itemId, 1)
-            if (!added) {
-                return ActionOutcome(snap.copy(statusBanner = "Backpack full!"), bannerDurationSec = 2.2f)
-            }
+            if (!added) return ActionOutcome(snap.copy(statusBanner = "Backpack full!"), bannerDurationSec = 2.2f)
             workingSlots = afterAdd
             updatedAnimal = updatedAnimal.copy(productReady = false, largeProduct = false, daysSinceProduce = 0)
             val prodName = ItemDatabase.get(itemId)?.name ?: itemId
@@ -201,13 +196,10 @@ class LivestockManager(
         val nextAnimals = snap.animals.map { if (it.id == animalId) updatedAnimal else it }
         return ActionOutcome(
             snapshot = snap.copy(
-                slots = workingSlots,
-                animals = nextAnimals,
+                slots = workingSlots, animals = nextAnimals,
                 statusBanner = messages.joinToString(" • ").ifBlank { "${animal.name} (${if (animal.fedToday) "Fed" else "Hungry"})" },
             ),
-            cues = listOf(AudioCue.UI_TAP to true),
-            popups = popups,
-            bannerDurationSec = 2.6f,
+            cues = listOf(AudioCue.UI_TAP to true), popups = popups, bannerDurationSec = 2.6f,
         )
     }
 
@@ -216,23 +208,52 @@ class LivestockManager(
         val isPastureWeather = snap.time.season != Season.WINTER &&
             snap.time.weather !in setOf(WeatherType.RAINY, WeatherType.THUNDERSTORM, WeatherType.BLIZZARD)
         val daytime = snap.time.minuteOfDay in 420f..1140f
+        val holdingHay = snap.selectedItemDef?.id == "hay"
 
         return snap.animals.mapIndexed { idx, a ->
             val grazed = a.fedToday || (isPastureWeather && daytime)
+            val pDx = snap.playerX - a.x
+            val pDz = snap.playerZ - a.z
+            val playerDist = sqrt(pDx * pDx + pDz * pDz)
+
+            if (holdingHay && playerDist in 1.25f..6.8f) {
+                // Eagerly follow the player holding Hay
+                val spd = 1.45f * dtSec
+                val nx = a.x + (pDx / playerDist) * minOf(spd, playerDist - 1.1f)
+                val nz = a.z + (pDz / playerDist) * minOf(spd, playerDist - 1.1f)
+                val resolved = ZoneWorldBuilder.resolveCollision(
+                    ZoneId.HOMESTEAD, nx, nz, snap.worldNodes, snap.farmTiles, snap.fruitTrees,
+                    radius = 0.35f, greenhouseRestored = snap.greenhouseRestored,
+                )
+                val yaw = Math.toDegrees(atan2(pDx.toDouble(), pDz.toDouble())).toFloat()
+                return@mapIndexed a.copy(x = resolved.first, z = resolved.second, yawDeg = yaw, fedToday = grazed)
+            } else if (playerDist <= 3.2f) {
+                // Curiously pause grazing and face the player
+                val lookYaw = Math.toDegrees(atan2(pDx.toDouble(), pDz.toDouble())).toFloat()
+                return@mapIndexed a.copy(yawDeg = lookYaw, fedToday = grazed)
+            }
+
             val anchorX = if (a.species.building == BuildingKind.COOP) COOP_X + 2.4f else BARN_X - 2.4f
-            val anchorZ = -13.6f + (idx % 3) * 0.9f
+            val anchorZ = -13.0f + (idx % 3) * 0.9f
             val t = snap.time.minuteOfDay * 0.08f + idx * 1.9f
+            // Natural grazing pause cycles
+            if (sin((t * 1.3f).toDouble()) > 0.35) {
+                return@mapIndexed a.copy(fedToday = grazed)
+            }
             val targetX = (anchorX + sin(t.toDouble()).toFloat() * 2.2f).coerceIn(-17.5f, 6.5f)
-            val targetZ = (anchorZ + cos((t * 0.7f).toDouble()).toFloat() * 1.2f).coerceIn(-15.2f, -12.0f)
-            val dx = targetX - a.x
-            val dz = targetZ - a.z
+            val targetZ = (anchorZ + cos((t * 0.7f).toDouble()).toFloat() * 1.2f).coerceIn(-14.5f, -11.5f)
+            val dx = targetX - a.x; val dz = targetZ - a.z
             val d = sqrt(dx * dx + dz * dz)
             if (d > 0.15f) {
-                val spd = 0.75f * dtSec
+                val spd = 0.78f * dtSec
                 val nx = a.x + (dx / d) * minOf(spd, d)
                 val nz = a.z + (dz / d) * minOf(spd, d)
+                val resolved = ZoneWorldBuilder.resolveCollision(
+                    ZoneId.HOMESTEAD, nx, nz, snap.worldNodes, snap.farmTiles, snap.fruitTrees,
+                    radius = 0.35f, greenhouseRestored = snap.greenhouseRestored,
+                )
                 val yaw = Math.toDegrees(atan2(dx.toDouble(), dz.toDouble())).toFloat()
-                a.copy(x = nx, z = nz, yawDeg = yaw, fedToday = grazed)
+                a.copy(x = resolved.first, z = resolved.second, yawDeg = yaw, fedToday = grazed)
             } else {
                 a.copy(fedToday = grazed)
             }
@@ -251,10 +272,7 @@ class LivestockManager(
             nextWeather !in setOf(WeatherType.RAINY, WeatherType.THUNDERSTORM, WeatherType.BLIZZARD)
         val nextList = animals.map { a ->
             var wasFed = a.fedToday
-            if (!wasFed && remainingHay > 0) {
-                remainingHay--
-                wasFed = true
-            }
+            if (!wasFed && remainingHay > 0) { remainingHay--; wasFed = true }
             val nextAge = a.ageDays + 1
             val mature = nextAge >= a.species.matureDays
             var prodReady = a.productReady
@@ -264,19 +282,14 @@ class LivestockManager(
             if (wasFed && mature && !prodReady && daysSince >= a.species.produceIntervalDays) {
                 val pigCanForage = a.species != AnimalSpecies.PIG || outdoorSunny
                 if (pigCanForage) {
-                    prodReady = true
-                    producedCount++
+                    prodReady = true; producedCount++
                     largeProd = a.hearts >= 3 && Random.nextFloat() < (a.hearts * 0.14f)
                     daysSince = 0
                 }
             }
             a.copy(
-                ageDays = nextAge,
-                daysSinceProduce = daysSince,
-                fedToday = false,
-                pettedToday = false,
-                productReady = prodReady,
-                largeProduct = largeProd,
+                ageDays = nextAge, daysSinceProduce = daysSince, fedToday = false,
+                pettedToday = false, productReady = prodReady, largeProduct = largeProd,
             )
         }
         val note = if (producedCount > 0) "$producedCount animal product(s) ready!" else null

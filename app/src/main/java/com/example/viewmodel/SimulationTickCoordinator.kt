@@ -62,15 +62,27 @@ internal class SimulationTickCoordinator(
             val dirX = worldMoveX / mLen
             val dirZ = worldMoveZ / mLen
             val resolved = HomesteadWorld.resolveCollision(
-                snap.playerX + dirX * speed * dtSec, snap.playerZ + dirZ * speed * dtSec,
-                snap.nodesForActiveZone(), snap.farmTiles, snap.fruitTrees, zone = snap.activeZone,
+                targetX = snap.playerX + dirX * speed * dtSec,
+                targetZ = snap.playerZ + dirZ * speed * dtSec,
+                nodes = snap.nodesForActiveZone(),
+                farmTiles = snap.farmTiles,
+                fruitTrees = snap.fruitTrees,
+                zone = snap.activeZone,
+                greenhouseRestored = snap.greenhouseRestored,
             )
-            nextX = resolved.first; nextZ = resolved.second
+            nextX = resolved.first
+            nextZ = resolved.second
             nextYaw = Math.toDegrees(atan2(dirX.toDouble(), dirZ.toDouble())).toFloat()
             footstepAccum += dtSec * (if (actuallySprinting) 1.45f else 1.0f)
             if (footstepAccum >= 0.40f) {
                 footstepAccum = 0f
-                audioEngine.playCue(if (snap.activeZone == ZoneId.WILLOW_TOWN || snap.activeZone == ZoneId.CAVERN) AudioCue.FOOTSTEP_STONE else AudioCue.FOOTSTEP_GRASS)
+                audioEngine.playCue(
+                    if (snap.activeZone == ZoneId.WILLOW_TOWN || snap.activeZone == ZoneId.CAVERN) {
+                        AudioCue.FOOTSTEP_STONE
+                    } else {
+                        AudioCue.FOOTSTEP_GRASS
+                    }
+                )
             }
         }
 
@@ -81,11 +93,20 @@ internal class SimulationTickCoordinator(
         var workingSlots = snap.slots
         val hasFlask = workingSlots.any { it.itemId == "insulated_flask" }
         val vitalResult = vitalsManager.tick(
-            current = snap.vitals, time = nextTime, realDeltaSec = dtSec,
-            isSprinting = actuallySprinting, isEncumbered = snap.isEncumbered,
-            nearCampfire = nearCampfire, lanternLit = snap.isLanternLit,
-            zone = snap.activeZone, cavernFloor = snap.cavernFloor, armorTier = snap.armorTier,
-            inHotSprings = snap.inHotSprings, hasInsulatedFlask = hasFlask,
+            current = snap.vitals,
+            time = nextTime,
+            realDeltaSec = dtSec,
+            isSprinting = actuallySprinting,
+            isEncumbered = snap.isEncumbered,
+            nearCampfire = nearCampfire,
+            lanternLit = snap.isLanternLit,
+            zone = snap.activeZone,
+            cavernFloor = snap.cavernFloor,
+            armorTier = snap.armorTier,
+            inHotSprings = snap.inHotSprings,
+            hasInsulatedFlask = hasFlask,
+            clothingColdBonusC = snap.clothingColdBonusC,
+            clothingHeatCoolingC = snap.clothingHeatCoolingC,
             tryConsumeAutoSip = {
                 val idx = workingSlots.indexOfFirst { it.itemId in setOf("water_canteen", "insulated_flask") && it.fillCharges > 0 }
                 if (idx >= 0) {
@@ -99,7 +120,9 @@ internal class SimulationTickCoordinator(
 
         val combat = coordinator.tickCombat(snap.copy(playerX = nextX, playerZ = nextZ, slots = workingSlots), dtSec)
         workingSlots = combat.slots
-        combat.hitCue?.let { (c, hx, hz) -> audioEngine.playCue(c, hx, hz, nextX, nextZ, nextYaw, spatial = true, withHaptic = true) }
+        combat.hitCue?.let { (c, hx, hz) ->
+            audioEngine.playCue(c, hx, hz, nextX, nextZ, nextYaw, spatial = true, withHaptic = true)
+        }
 
         val postCombatHp = (vitalResult.vitals.hp - combat.playerDamageTaken).coerceIn(0f, vitalResult.vitals.maxHp)
         val finalVitals = vitalResult.vitals.copy(hp = postCombatHp)
@@ -112,26 +135,54 @@ internal class SimulationTickCoordinator(
             else -> 0f
         }
         val riverProx = if (snap.activeZone == ZoneId.HOMESTEAD) (1f - abs(nextX - HomesteadWorld.RIVER_CENTER_X) / 16f).coerceIn(0f, 1f) else 0f
-        audioEngine.updateEnvironment(tension, riverProx)
+        audioEngine.updateEnvironment(tension, riverProx, snap.activeZone)
 
         val tickedAnimals = ranchDelegate.livestockManager.tickAnimals(snap.copy(time = nextTime), dtSec)
+        val tickedNpcs = processor.socialManager.tickNpcMovement(snap.copy(time = nextTime), dtSec)
+
         snap = snap.copy(
-            time = nextTime, vitals = finalVitals, playerX = nextX, playerZ = nextZ, playerYawDeg = nextYaw,
-            isMoving = moving, isSprinting = actuallySprinting, slots = workingSlots,
-            cavernNodes = combat.cavernNodes, activeMonsters = combat.monsters,
-            wildlife = combat.wildlife, activeArrows = combat.arrows, animals = tickedAnimals,
+            time = nextTime,
+            vitals = finalVitals,
+            playerX = nextX,
+            playerZ = nextZ,
+            playerYawDeg = nextYaw,
+            isMoving = moving,
+            isSprinting = actuallySprinting,
+            slots = workingSlots,
+            cavernNodes = combat.cavernNodes,
+            activeMonsters = combat.monsters,
+            wildlife = combat.wildlife,
+            activeArrows = combat.arrows,
+            animals = tickedAnimals,
+            npcPoses = tickedNpcs,
             totalWeightKg = inventoryManager.totalWeightKg(workingSlots),
             statusBanner = vitalResult.statusMessage ?: snap.statusBanner,
         )
 
+        val wasEggDone = snap.festivalState?.completedToday == true
+        val festSnap = processor.festivalManager.tickFestival(snap, dtSec)
+        val festJustCompleted = !wasEggDone && festSnap.festivalState?.completedToday == true
+        snap = festSnap
+        if (festJustCompleted) {
+            audioEngine.playCue(AudioCue.FESTIVAL, withHaptic = true)
+        }
+
         var clinicPenalty: Int? = null
-        var cloudSync = false
+        var cloudSync = festJustCompleted
         if (vitalResult.collapseFromHp || postCombatHp <= 0f) {
             val (rescued, penalty) = processor.applyClinicRescue(snap)
-            snap = rescued; clinicPenalty = penalty; cloudSync = true
+            snap = rescued
+            clinicPenalty = penalty
+            cloudSync = true
         } else if (shouldPassOut || vitalResult.collapseFromStamina) {
             snap = processor.applyForcedPassOut(snap, vitalResult.collapseFromStamina, coordinator)
             cloudSync = true
+        }
+
+        val bannerDur = when {
+            festJustCompleted -> 3.6f
+            vitalResult.statusMessage != null -> 3.2f
+            else -> 0f
         }
 
         return TickOutcome(
@@ -139,7 +190,7 @@ internal class SimulationTickCoordinator(
             popups = combat.popups,
             clinicRescuePenalty = clinicPenalty,
             triggerCloudSync = cloudSync,
-            newBannerDurationSec = if (vitalResult.statusMessage != null) 3.2f else 0f,
+            newBannerDurationSec = bannerDur,
         )
     }
 }

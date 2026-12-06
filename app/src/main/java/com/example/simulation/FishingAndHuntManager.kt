@@ -6,7 +6,6 @@ import com.example.domain.FishSpecies
 import com.example.domain.FishingMiniGameState
 import com.example.domain.GameStateSnapshot
 import com.example.domain.HudModal
-import com.example.domain.ItemDatabase
 import com.example.domain.NodeKind
 import com.example.domain.ProjectileArrow
 import com.example.domain.RanchAndFishCatalog
@@ -19,8 +18,6 @@ import com.example.domain.ZoneId
 import com.example.engine.ImpactEvent
 import kotlin.math.abs
 import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
@@ -29,12 +26,10 @@ class FishingAndHuntManager(
 ) {
     fun detectWaterBody(snap: GameStateSnapshot): WaterBody? = when (snap.activeZone) {
         ZoneId.HOMESTEAD -> if (abs(snap.playerX - HomesteadWorld.RIVER_CENTER_X) <= HomesteadWorld.RIVER_HALF_WIDTH + 2.4f) WaterBody.RIVER else null
-        ZoneId.WILLOW_TOWN -> if (snap.playerZ <= -16.5f) WaterBody.OCEAN_SHORE else null
+        ZoneId.WILLOW_TOWN -> if (snap.playerZ <= -16.0f) WaterBody.OCEAN_SHORE else null
         ZoneId.MISTY_WOODS -> if (snap.playerX >= 11.5f) WaterBody.RIVER else null
-        ZoneId.NORTHERN_PEAKS -> if (ZoneWorldBuilder.isInHotSprings(snap.activeZone, snap.playerX, snap.playerZ) ||
-            HomesteadWorld.distance(snap.playerX, snap.playerZ, ZoneWorldBuilder.HOT_SPRING_X, ZoneWorldBuilder.HOT_SPRING_Z) <= ZoneWorldBuilder.HOT_SPRING_RADIUS + 2.2f
-        ) WaterBody.MOUNTAIN_LAKE else null
-        ZoneId.CAVERN -> if (snap.nodesForActiveZone().any { it.kind == NodeKind.FISHING_SPOT && snap.distanceTo(it.x, it.z) <= 3.2f }) WaterBody.CAVERN_POOL else null
+        ZoneId.NORTHERN_PEAKS -> if (ZoneWorldBuilder.isNearMountainLake(snap.activeZone, snap.playerX, snap.playerZ)) WaterBody.MOUNTAIN_LAKE else null
+        ZoneId.CAVERN -> if (snap.nodesForActiveZone().any { it.kind == NodeKind.FISHING_SPOT && snap.distanceTo(it.x, it.z) <= 3.4f }) WaterBody.CAVERN_POOL else null
     }
 
     fun startFishing(snap: GameStateSnapshot, body: WaterBody): ActionOutcome {
@@ -53,12 +48,8 @@ class FishingAndHuntManager(
             else -> 0.24f
         }
         val state = FishingMiniGameState(
-            waterBody = body,
-            targetFish = fish,
-            rodItemId = rodId,
-            hasBait = hasBait,
-            hasTackle = hasTackle,
-            barHeight = barH,
+            waterBody = body, targetFish = fish, rodItemId = rodId,
+            hasBait = hasBait, hasTackle = hasTackle, barHeight = barH,
         )
         return ActionOutcome(
             snapshot = snap.copy(slots = workingSlots, fishingGame = state, activeModal = HudModal.FISHING),
@@ -104,22 +95,14 @@ class FishingAndHuntManager(
         nextVel = nextVel.coerceIn(-1.15f, 1.15f)
         var nextBar = game.barPos + nextVel * dtSec
         val maxBar = 1f - game.barHeight
-        if (nextBar <= 0f) {
-            nextBar = 0f; nextVel = 0f
-        } else if (nextBar >= maxBar) {
-            nextBar = maxBar; nextVel = 0f
-        }
+        if (nextBar <= 0f) { nextBar = 0f; nextVel = 0f }
+        else if (nextBar >= maxBar) { nextBar = maxBar; nextVel = 0f }
 
         val inside = nextFishPos in nextBar..(nextBar + game.barHeight)
         val deltaProg = if (inside) 0.34f * dtSec else -(if (game.hasTackle) 0.11f else 0.22f) * dtSec
-        val nextProg = (game.progress + deltaProg).coerceIn(0f, 1f)
         return game.copy(
-            fishPos = nextFishPos,
-            fishTarget = target,
-            fishTimerSec = timer,
-            barPos = nextBar,
-            barVel = nextVel,
-            progress = nextProg,
+            fishPos = nextFishPos, fishTarget = target, fishTimerSec = timer,
+            barPos = nextBar, barVel = nextVel, progress = (game.progress + deltaProg).coerceIn(0f, 1f),
         )
     }
 
@@ -163,15 +146,13 @@ class FishingAndHuntManager(
             else -> return emptyList()
         }
         return specs.mapIndexed { idx, kind ->
+            val rawX = (rng.nextFloat() - 0.5f) * 30f
+            val rawZ = (rng.nextFloat() - 0.5f) * 28f
+            val safe = ZoneWorldBuilder.resolveCollision(zone, rawX, rawZ, emptyList(), radius = 0.55f)
             WildCreatureEntity(
                 id = "wild_${zone.name.lowercase()}_${kind.name.lowercase()}_$idx",
-                zone = zone,
-                kind = kind,
-                x = (rng.nextFloat() - 0.5f) * 34f,
-                z = (rng.nextFloat() - 0.5f) * 32f,
-                yawDeg = rng.nextFloat() * 360f,
-                hp = kind.maxHp,
-                maxHp = kind.maxHp,
+                zone = zone, kind = kind, x = safe.first, z = safe.second,
+                yawDeg = rng.nextFloat() * 360f, hp = kind.maxHp, maxHp = kind.maxHp,
             )
         }
     }
@@ -183,17 +164,15 @@ class FishingAndHuntManager(
         val dmg = Random.nextInt(def.weaponMinDmg, def.weaponMaxDmg + 1)
         val newHp = (target.hp - dmg).coerceAtLeast(0)
         var slots = snap.slots
-        val popups = mutableListOf(WorldPopupEffect(target.x, 1.3f, target.z, "-$dmg", 0xFFF06458))
-        if (newHp == 0) {
-            slots = grantHuntLoot(slots, target, popups)
-        }
+        val ty = HomesteadWorld.terrainHeightAt(target.x, target.z, snap.activeZone)
+        val popups = mutableListOf(WorldPopupEffect(target.x, ty + 1.3f, target.z, "-$dmg", 0xFFF06458))
+        if (newHp == 0) slots = grantHuntLoot(slots, target, ty, popups)
         val nextList = snap.wildlife.map { if (it.id == target.id) it.copy(hp = newHp, hitFlashSec = 0.22f) else it }
         return ActionOutcome(
             snapshot = recalculate(snap.copy(slots = slots, wildlife = nextList)),
             spatialCue = Triple(AudioCue.MONSTER_HIT, target.x, target.z),
-            impact = ImpactEvent(target.x, 0.8f, target.z, 0.96f, 0.35f, 0.35f, 12, 0.12f),
-            popups = popups,
-            triggerSwing = true,
+            impact = ImpactEvent(target.x, ty + 0.8f, target.z, 0.96f, 0.35f, 0.35f, 12, 0.12f),
+            popups = popups, triggerSwing = true,
         )
     }
 
@@ -213,9 +192,9 @@ class FishingAndHuntManager(
         var slots = snap.slots
         val popups = mutableListOf<WorldPopupEffect>()
         var hitCue: Triple<AudioCue, Float, Float>? = null
+        val zoneNodes = snap.nodesForActiveZone()
         val working = snap.wildlife.map { w ->
-            if (!w.isAlive) w
-            else w.copy(
+            if (!w.isAlive) w else w.copy(
                 hitFlashSec = (w.hitFlashSec - dtSec).coerceAtLeast(0f),
                 attackCooldownSec = (w.attackCooldownSec - dtSec).coerceAtLeast(0f),
             )
@@ -223,48 +202,49 @@ class FishingAndHuntManager(
 
         val remainingArrows = mutableListOf<ProjectileArrow>()
         for (arr in snap.activeArrows) {
-            val nx = arr.x + arr.vx * dtSec
-            val nz = arr.z + arr.vz * dtSec
-            val nl = arr.lifeSec - dtSec
+            val nx = arr.x + arr.vx * dtSec; val nz = arr.z + arr.vz * dtSec; val nl = arr.lifeSec - dtSec
             if (nl <= 0f || nx !in -28.5f..28.5f || nz !in -28.5f..28.5f) continue
             val hitIdx = working.indexOfFirst { w -> w.isAlive && sqrt((w.x - nx) * (w.x - nx) + (w.z - nz) * (w.z - nz)) <= 0.95f }
             if (hitIdx >= 0) {
                 val w = working[hitIdx]
+                val wy = HomesteadWorld.terrainHeightAt(w.x, w.z, snap.activeZone)
                 val newHp = (w.hp - arr.damage).coerceAtLeast(0)
-                popups += WorldPopupEffect(w.x, 1.4f, w.z, "-${arr.damage}", 0xFFF06458)
+                popups += WorldPopupEffect(w.x, wy + 1.4f, w.z, "-${arr.damage}", 0xFFF06458)
                 hitCue = Triple(AudioCue.MONSTER_HIT, w.x, w.z)
-                if (newHp == 0) slots = grantHuntLoot(slots, w, popups)
+                if (newHp == 0) slots = grantHuntLoot(slots, w, wy, popups)
                 working[hitIdx] = w.copy(hp = newHp, hitFlashSec = 0.22f)
-            } else {
-                remainingArrows += arr.copy(x = nx, z = nz, lifeSec = nl)
-            }
+            } else remainingArrows += arr.copy(x = nx, z = nz, lifeSec = nl)
         }
 
         var dmgTaken = 0f
+        val py = HomesteadWorld.terrainHeightAt(snap.playerX, snap.playerZ, snap.activeZone)
         for (i in working.indices) {
             val w = working[i]
             if (!w.isAlive) continue
-            val dx = snap.playerX - w.x
-            val dz = snap.playerZ - w.z
+            val dx = snap.playerX - w.x; val dz = snap.playerZ - w.z
             val dist = sqrt(dx * dx + dz * dz).coerceAtLeast(0.01f)
             if (w.kind.isAggressive && dist <= 9.5f) {
                 val yaw = Math.toDegrees(atan2(dx.toDouble(), dz.toDouble())).toFloat()
                 if (dist > 1.35f) {
-                    val mx = (w.x + (dx / dist) * w.kind.moveSpeed * dtSec).coerceIn(-27.5f, 27.5f)
-                    val mz = (w.z + (dz / dist) * w.kind.moveSpeed * dtSec).coerceIn(-27.5f, 27.5f)
-                    working[i] = w.copy(x = mx, z = mz, yawDeg = yaw)
+                    val resolved = ZoneWorldBuilder.resolveCollision(
+                        snap.activeZone, w.x + (dx / dist) * w.kind.moveSpeed * dtSec, w.z + (dz / dist) * w.kind.moveSpeed * dtSec,
+                        zoneNodes, radius = 0.42f,
+                    )
+                    working[i] = w.copy(x = resolved.first, z = resolved.second, yawDeg = yaw)
                 } else if (w.attackCooldownSec <= 0f) {
                     val mitigated = w.kind.attackDamage * (1f - snap.armorReductionFraction)
                     dmgTaken += mitigated
-                    popups += WorldPopupEffect(snap.playerX, 1.8f, snap.playerZ, "-${mitigated.toInt()} HP", 0xFFFF453A)
+                    popups += WorldPopupEffect(snap.playerX, py + 1.8f, snap.playerZ, "-${mitigated.toInt()} HP", 0xFFFF453A)
                     hitCue = Triple(AudioCue.MONSTER_HIT, w.x, w.z)
                     working[i] = w.copy(yawDeg = yaw, attackCooldownSec = 1.55f)
                 }
             } else if (!w.kind.isAggressive && dist <= 7.5f) {
                 val yaw = Math.toDegrees(atan2((-dx).toDouble(), (-dz).toDouble())).toFloat()
-                val mx = (w.x - (dx / dist) * w.kind.moveSpeed * dtSec).coerceIn(-27.5f, 27.5f)
-                val mz = (w.z - (dz / dist) * w.kind.moveSpeed * dtSec).coerceIn(-27.5f, 27.5f)
-                working[i] = w.copy(x = mx, z = mz, yawDeg = yaw)
+                val resolved = ZoneWorldBuilder.resolveCollision(
+                    snap.activeZone, w.x - (dx / dist) * w.kind.moveSpeed * dtSec, w.z - (dz / dist) * w.kind.moveSpeed * dtSec,
+                    zoneNodes, radius = 0.38f,
+                )
+                working[i] = w.copy(x = resolved.first, z = resolved.second, yawDeg = yaw)
             }
         }
         return HuntTickResult(working, remainingArrows, slots, dmgTaken, popups, hitCue)
@@ -273,19 +253,14 @@ class FishingAndHuntManager(
     private fun grantHuntLoot(
         slots: List<com.example.domain.InventorySlot>,
         w: WildCreatureEntity,
+        wy: Float,
         popups: MutableList<WorldPopupEffect>,
     ): List<com.example.domain.InventorySlot> {
         var cur = slots
         val res1 = inventoryManager.addItem(cur, "raw_meat", w.kind.meatDrop)
-        if (res1.second) {
-            cur = res1.first
-            popups += WorldPopupEffect(w.x, 1.7f, w.z, "+${w.kind.meatDrop} Raw Meat", 0xFFE9AE38)
-        }
+        if (res1.second) { cur = res1.first; popups += WorldPopupEffect(w.x, wy + 1.7f, w.z, "+${w.kind.meatDrop} Raw Meat", 0xFFE9AE38) }
         val res2 = inventoryManager.addItem(cur, "animal_pelt", w.kind.peltDrop)
-        if (res2.second) {
-            cur = res2.first
-            popups += WorldPopupEffect(w.x, 2.0f, w.z, "+${w.kind.peltDrop} Pelt", 0xFFB87642)
-        }
+        if (res2.second) { cur = res2.first; popups += WorldPopupEffect(w.x, wy + 2.0f, w.z, "+${w.kind.peltDrop} Pelt", 0xFFB87642) }
         return cur
     }
 }

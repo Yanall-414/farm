@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,9 +22,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,7 @@ import com.example.audio.AdaptiveAudioEngine
 import com.example.auth.AuthHelper
 import com.example.auth.AuthScreen
 import com.example.data.GameSaveRepository
+import com.example.data.LocalSaveRepository
 import com.example.domain.GameUiState
 import com.example.domain.HudModal
 import com.example.engine.TerraValeGLView
@@ -57,6 +61,7 @@ import com.example.ui.theme.HarvestGold
 import com.example.ui.theme.ParchmentLight
 import com.example.ui.theme.TerraValeTheme
 import com.example.viewmodel.GameViewModel
+import com.example.viewmodel.SettingsPrefsHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -80,7 +85,16 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppContent() {
+    val context = LocalContext.current
+    val prefs = remember(context) { GameViewModel.prefsFor(context) }
+    val localRepo = remember(context) { LocalSaveRepository(context) }
+
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var inGameSession by rememberSaveable { mutableStateOf(false) }
+    var titleRefreshTick by remember { mutableIntStateOf(0) }
+    var resetEpoch by rememberSaveable { mutableIntStateOf(0) }
+    var titleSettings by remember { mutableStateOf(SettingsPrefsHelper.load(prefs)) }
+
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth -> currentUser = auth.currentUser }
         Firebase.auth.addAuthStateListener(listener)
@@ -88,38 +102,78 @@ private fun AppContent() {
     }
 
     val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+    if (!inGameSession) {
+        val localSummary = remember(titleRefreshTick, inGameSession, resetEpoch) { localRepo.peekSummary() }
+        AuthScreen(
+            signedInUserEmail = user?.email ?: user?.displayName,
+            localSaveSummary = localSummary,
+            settings = titleSettings,
+            onUpdateSettings = { transform ->
+                val updated = transform(titleSettings)
+                titleSettings = updated
+                SettingsPrefsHelper.save(prefs, updated)
+            },
+            onDeleteLocalSave = {
+                localRepo.deleteSave()
+                resetEpoch++
+                titleRefreshTick++
+            },
+            onPlayClick = { inGameSession = true },
+            onAuthStateChanged = {
+                currentUser = Firebase.auth.currentUser
+                titleRefreshTick++
+            },
+        )
     } else {
-        key(user.uid) {
-            TerraValeGameScreen(currentUserId = user.uid)
+        val sessionKey = user?.uid ?: "guest_local"
+        val isGuest = user == null
+        key(sessionKey, resetEpoch) {
+            TerraValeGameScreen(
+                currentUserId = sessionKey,
+                isGuestMode = isGuest,
+                resetEpoch = resetEpoch,
+                onExitToTitle = {
+                    titleSettings = SettingsPrefsHelper.load(prefs)
+                    titleRefreshTick++
+                    inGameSession = false
+                },
+            )
         }
     }
 }
 
 @Composable
-private fun TerraValeGameScreen(currentUserId: String) {
+private fun TerraValeGameScreen(
+    currentUserId: String,
+    isGuestMode: Boolean,
+    resetEpoch: Int,
+    onExitToTitle: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    val audioEngine = remember(currentUserId) { AdaptiveAudioEngine(context) }
+    val audioEngine = remember(currentUserId, isGuestMode, resetEpoch) { AdaptiveAudioEngine(context) }
     DisposableEffect(audioEngine) {
         audioEngine.startAmbientMusic()
         onDispose { audioEngine.release() }
     }
 
     val viewModel: GameViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_${isGuestMode}_$resetEpoch",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
+                val cloudRepo = if (isGuestMode) null else {
+                    val dbId = app.getString(R.string.firestore_database_id)
+                    GameSaveRepository(FirebaseFirestore.getInstance(dbId))
+                }
                 GameViewModel(
-                    repository = GameSaveRepository(db),
+                    repository = cloudRepo,
+                    localRepository = LocalSaveRepository(app),
                     currentUserId = currentUserId,
+                    isGuestMode = isGuestMode,
                     audioEngine = audioEngine,
                     prefs = GameViewModel.prefsFor(app),
                 )
@@ -129,12 +183,12 @@ private fun TerraValeGameScreen(currentUserId: String) {
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val indicators by viewModel.indicators.collectAsStateWithLifecycle()
 
     val renderer = remember(viewModel) {
         TerraValeRenderer(
             onFrameTick = { dt -> viewModel.onSimulationTick(dt) },
             onFpsMeasured = { fps -> viewModel.updateMeasuredFps(fps) },
+            onProjectedIndicators = { projected -> viewModel.updateProjectedIndicators(projected) },
         )
     }
     val glView = remember(context, renderer) { TerraValeGLView(context, renderer) }
@@ -143,6 +197,7 @@ private fun TerraValeGameScreen(currentUserId: String) {
         viewModel.onTriggerSwing = { renderer.triggerToolSwing() }
         viewModel.onImpactEvent = { ev -> renderer.queueImpact(ev) }
         viewModel.onFpsSettingChanged = { mode -> glView.applyTargetFpsMode(mode) }
+        viewModel.onSyncFloatingIndicators = { list -> renderer.floatingIndicators = list }
         glView.applyTargetFpsMode(settings.targetFpsMode)
     }
 
@@ -172,7 +227,11 @@ private fun TerraValeGameScreen(currentUserId: String) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = HarvestGold)
                         Spacer(Modifier.height(12.dp))
-                        Text("Loading TerraVale Homestead…", style = MaterialTheme.typography.titleMedium, color = ParchmentLight)
+                        Text(
+                            text = if (isGuestMode) "Loading Device Homestead…" else "Loading TerraVale Homestead…",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = ParchmentLight,
+                        )
                     }
                 }
             }
@@ -185,7 +244,10 @@ private fun TerraValeGameScreen(currentUserId: String) {
                     ) {
                         Text(state.message, color = MaterialTheme.colorScheme.error)
                         Button(onClick = { viewModel.loadFromCloud() }) {
-                            Text("Retry Cloud Sync")
+                            Text(if (isGuestMode) "Retry Local Load" else "Retry Cloud Sync")
+                        }
+                        OutlinedButton(onClick = onExitToTitle) {
+                            Text("Return to Title")
                         }
                     }
                 }
@@ -208,7 +270,8 @@ private fun TerraValeGameScreen(currentUserId: String) {
 
                     GameHud(
                         snapshot = snapshot,
-                        indicators = indicators,
+                        fpsFlow = viewModel.fpsFlow,
+                        projectedIndicatorsFlow = viewModel.projectedIndicators,
                         onJoystickChange = { x, y -> viewModel.setJoystickInput(x, y) },
                         onCameraOrbit = { delta ->
                             renderer.cameraRig.orbitBy(delta)
@@ -217,6 +280,7 @@ private fun TerraValeGameScreen(currentUserId: String) {
                         onZoomChange = { delta -> renderer.cameraRig.adjustZoom(delta) },
                         onSelectHotbar = { idx -> viewModel.selectHotbarSlot(idx) },
                         onPrimaryAction = { viewModel.performPrimaryAction() },
+                        onSecondaryAction = { viewModel.performSecondaryAction() },
                         onToggleSprint = { viewModel.toggleSprint() },
                         onToggleLockOn = { viewModel.toggleLockOn() },
                         onOpenModal = { modal -> viewModel.openModal(modal) },
@@ -225,22 +289,30 @@ private fun TerraValeGameScreen(currentUserId: String) {
                     GameDialogs(
                         snapshot = snapshot,
                         settings = settings,
+                        fpsFlow = viewModel.fpsFlow,
                         onDismiss = { viewModel.openModal(HudModal.NONE) },
                         onSwapSlots = { a, b -> viewModel.swapSlots(a, b) },
+                        onSplitSlot = { idx -> viewModel.splitSlot(idx) },
                         onUseSlot = { idx -> viewModel.useInventorySlot(idx) },
                         onDropSlot = { idx -> viewModel.dropSlot(idx) },
+                        onAgeInCellar = { idx -> viewModel.ageInCellar(idx) },
                         onCraft = { recipe -> viewModel.craftRecipe(recipe) },
-                        onBuyItem = { id -> viewModel.buyMarketItem(id) },
-                        onSellSlot = { idx -> viewModel.sellSlotItem(idx) },
+                        onBuyItem = { id, qty -> viewModel.buyMarketItem(id, qty) },
+                        onSellSlot = { idx, qty -> viewModel.sellSlotItem(idx, qty) },
                         onUpgradePack = { viewModel.upgradeBackpack() },
                         onRecoverLost = { entry -> viewModel.recoverLostItem(entry) },
                         onConfirmSleep = { viewModel.confirmSleep() },
                         onUpdateSettings = { transform -> viewModel.updateSettings(transform) },
                         onSyncCloud = { viewModel.syncCloudNow() },
+                        onExitToTitle = {
+                            viewModel.syncAndExit {
+                                onExitToTitle()
+                            }
+                        },
                         onSignOut = {
-                            viewModel.syncAndSignOut {
+                            viewModel.syncAndExit {
                                 AuthHelper.signOut(credentialManager, scope) {
-                                    currentUserSignOutFallback()
+                                    onExitToTitle()
                                 }
                             }
                         },
@@ -258,13 +330,27 @@ private fun TerraValeGameScreen(currentUserId: String) {
                         onInteractAnimal = { id -> viewModel.interactAnimal(id) },
                         onStartMachine = { nid, iid -> viewModel.startMachineJob(nid, iid) },
                         onCollectMachine = { nid -> viewModel.collectMachineJob(nid) },
+                        onTalkNpc = { id -> viewModel.talkToNpc(id) },
+                        onGiftNpc = { id, slotIdx -> viewModel.giftNpc(id, slotIdx) },
+                        onReadMail = { id -> viewModel.readMail(id) },
+                        onClaimMail = { id -> viewModel.claimMail(id) },
+                        onTransferBagToChest = { bi, q -> viewModel.transferBagToChest(bi, q) },
+                        onTransferChestToBag = { ci, q -> viewModel.transferChestToBag(ci, q) },
+                        onRenameChest = { label -> viewModel.renameChest(label) },
+                        onUpgradeHouse = { tier -> viewModel.upgradeHouseTier(tier) },
+                        onRestoreGreenhouse = { viewModel.restoreGreenhouse() },
+                        onAcquireTailorGear = { id, mat -> viewModel.acquireTailorGarment(id, mat) },
+                        onCrackGeode = { idx -> viewModel.crackGeode(idx) },
+                        onStartEggHunt = { viewModel.startEggHunt() },
+                        onSubmitLuauSoup = { idx -> viewModel.submitLuauSoup(idx) },
+                        onAddFairEntry = { idx -> viewModel.addFairEntry(idx) },
+                        onReturnFairEntries = { viewModel.returnFairEntries() },
+                        onJudgeFair = { viewModel.judgeFair() },
+                        onSendWinterStarGift = { idx -> viewModel.sendWinterStarGift(idx) },
+                        onRedeemFestivalPrize = { id, qty, cost -> viewModel.redeemFestivalPrize(id, qty, cost) },
                     )
                 }
             }
         }
     }
-}
-
-private fun currentUserSignOutFallback() {
-    // FirebaseAuth.AuthStateListener automatically updates AppContent when signOut completes
 }

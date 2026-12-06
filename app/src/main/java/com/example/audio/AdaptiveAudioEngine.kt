@@ -3,7 +3,6 @@ package com.example.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.SoundPool
 import android.os.Build
@@ -12,6 +11,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import com.example.domain.AudioCue
 import com.example.domain.GameSettings
+import com.example.domain.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,9 +22,9 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.cos
 import kotlin.math.sqrt
 import kotlin.random.Random
 
@@ -39,8 +39,10 @@ class AdaptiveAudioEngine(context: Context) {
     @Volatile private var settings = GameSettings()
     @Volatile private var tensionLevel = 0f
     @Volatile private var riverProximity = 0f
+    @Volatile private var activeZone = ZoneId.HOMESTEAD
     @Volatile private var isPaused = false
     private var musicJob: Job? = null
+    @Volatile private var activeTrack: AudioTrack? = null
 
     init {
         val attrs = AudioAttributes.Builder()
@@ -48,7 +50,7 @@ class AdaptiveAudioEngine(context: Context) {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         soundPool = SoundPool.Builder()
-            .setMaxStreams(10)
+            .setMaxStreams(12)
             .setAudioAttributes(attrs)
             .build()
 
@@ -59,22 +61,22 @@ class AdaptiveAudioEngine(context: Context) {
             appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
         }
 
-        scope.launch {
-            preloadAllCues()
-        }
+        scope.launch { preloadAllCues() }
     }
 
     fun updateSettings(newSettings: GameSettings) {
         settings = newSettings
     }
 
-    fun updateEnvironment(tension: Float, nearRiver: Float) {
+    fun updateEnvironment(tension: Float, nearRiver: Float, zone: ZoneId = activeZone) {
         tensionLevel = tension.coerceIn(0f, 1f)
         riverProximity = nearRiver.coerceIn(0f, 1f)
+        activeZone = zone
     }
 
     fun startAmbientMusic() {
         isPaused = false
+        try { activeTrack?.play() } catch (_: Throwable) {}
         if (musicJob?.isActive == true) return
         musicJob = scope.launch {
             val sampleRate = 22050
@@ -102,10 +104,16 @@ class AdaptiveAudioEngine(context: Context) {
                 .setBufferSizeInBytes(minBuf)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
+            activeTrack = track
 
             val pcm = ShortArray(bufSamples)
-            // Warm pentatonic D major scale (D4, E4, F#4, A4, B4, D5, E5, F#5)
-            val pentatonicHz = floatArrayOf(293.66f, 329.63f, 369.99f, 440.0f, 493.88f, 587.33f, 659.25f, 739.99f)
+            val scales: Map<ZoneId, FloatArray> = mapOf(
+                ZoneId.HOMESTEAD to floatArrayOf(293.66f, 329.63f, 369.99f, 440.0f, 493.88f, 587.33f, 659.25f, 739.99f),
+                ZoneId.WILLOW_TOWN to floatArrayOf(392.00f, 440.0f, 493.88f, 587.33f, 659.25f, 783.99f, 880.0f, 987.77f),
+                ZoneId.MISTY_WOODS to floatArrayOf(293.66f, 329.63f, 349.23f, 440.0f, 493.88f, 523.25f, 587.33f, 659.25f),
+                ZoneId.NORTHERN_PEAKS to floatArrayOf(220.0f, 261.63f, 293.66f, 329.63f, 392.0f, 440.0f, 523.25f, 659.25f),
+                ZoneId.CAVERN to floatArrayOf(196.0f, 233.08f, 261.63f, 293.66f, 349.23f, 392.0f, 466.16f, 523.25f),
+            )
             val melodyNotes = intArrayOf(0, 2, 3, 5, 4, 3, 2, 1, 0, 3, 4, 6, 5, 3, 2, 0)
             var tSec = 0.0
             val dt = 1.0 / sampleRate
@@ -121,28 +129,35 @@ class AdaptiveAudioEngine(context: Context) {
                     val vol = (settings.masterVolume * settings.musicVolume).coerceIn(0f, 1f)
                     val tension = tensionLevel
                     val river = riverProximity
+                    val zone = activeZone
+                    val scale = scales[zone] ?: scales.getValue(ZoneId.HOMESTEAD)
+                    val notePeriod = when (zone) {
+                        ZoneId.WILLOW_TOWN -> 0.85
+                        ZoneId.CAVERN -> 1.45
+                        ZoneId.NORTHERN_PEAKS -> 1.30
+                        else -> 1.15
+                    }
+                    val droneHz = if (zone == ZoneId.CAVERN) 98.0 else if (zone == ZoneId.WILLOW_TOWN) 196.0 else 146.83
 
                     for (i in 0 until bufSamples) {
-                        val noteSlot = ((tSec / 1.15).toInt()) % melodyNotes.size
-                        val noteLocalT = tSec % 1.15
-                        val freq = pentatonicHz[melodyNotes[noteSlot]]
-                        val env = exp(-noteLocalT * 2.2) * (1.0 - exp(-noteLocalT * 35.0))
-                        // Flute fundamental + warm harp 2nd harmonic
-                        val flute = sin(2.0 * PI * freq * tSec) * 0.55 + sin(2.0 * PI * freq * 2.0 * tSec) * 0.14
-                        val drone = sin(2.0 * PI * 146.83 * tSec) * 0.16
+                        val noteSlot = ((tSec / notePeriod).toInt()) % melodyNotes.size
+                        val noteLocalT = tSec % notePeriod
+                        val freq = scale[melodyNotes[noteSlot]]
+                        val env = exp(-noteLocalT * (if (zone == ZoneId.WILLOW_TOWN) 3.1 else 2.2)) * (1.0 - exp(-noteLocalT * 35.0))
+                        val harm2 = if (zone == ZoneId.NORTHERN_PEAKS) 0.24 else 0.14
+                        val lead = sin(2.0 * PI * freq * tSec) * 0.55 + sin(2.0 * PI * freq * 2.0 * tSec) * harm2
+                        val drone = sin(2.0 * PI * droneHz * tSec) * (if (zone == ZoneId.CAVERN) 0.24 else 0.15)
 
-                        // Tension heartbeat pulse when vitals critical
                         val pulsePhase = (tSec * 1.6) % 1.0
                         val pulse = if (tension > 0.1f) {
                             sin(2.0 * PI * 68.0 * tSec) * exp(-pulsePhase * 11.0) * tension * 0.45
                         } else 0.0
 
-                        // Spatial river rushing murmur
                         val white = Random.nextDouble(-1.0, 1.0)
                         lpRiver = lpRiver * 0.92 + white * 0.08
                         val riverBed = lpRiver * river * 0.30
 
-                        val sample = (flute * env * 0.35 + drone + pulse + riverBed) * vol
+                        val sample = (lead * env * 0.35 + drone + pulse + riverBed) * vol
                         pcm[i] = (sample.coerceIn(-0.95, 0.95) * 28000).toInt().toShort()
                         tSec += dt
                     }
@@ -150,6 +165,7 @@ class AdaptiveAudioEngine(context: Context) {
                 }
             } catch (_: Throwable) {
             } finally {
+                activeTrack = null
                 try {
                     track.stop()
                     track.release()
@@ -160,6 +176,7 @@ class AdaptiveAudioEngine(context: Context) {
 
     fun pauseAudio() {
         isPaused = true
+        try { activeTrack?.pause() } catch (_: Throwable) {}
     }
 
     fun resumeAudio() {
@@ -196,17 +213,14 @@ class AdaptiveAudioEngine(context: Context) {
             right = baseVol * atten * ((1f + pan) * 0.5f + 0.35f).coerceIn(0f, 1f)
         }
         soundPool.play(sid, left, right, 1, 0, 1.0f)
-
-        if (withHaptic) {
-            triggerHaptic(cue)
-        }
+        if (withHaptic) triggerHaptic(cue)
     }
 
     fun triggerHaptic(cue: AudioCue) {
         if (!settings.hapticsEnabled || vibrator == null || !vibrator.hasVibrator()) return
         val ms = when (cue) {
-            AudioCue.PICK_ORE, AudioCue.AXE_WOOD, AudioCue.MONSTER_HIT -> 28L
-            AudioCue.TENT_PITCH, AudioCue.CAMPFIRE_LIGHT -> 35L
+            AudioCue.PICK_ORE, AudioCue.AXE_WOOD, AudioCue.MONSTER_HIT, AudioCue.GEODE_CRACK -> 28L
+            AudioCue.TENT_PITCH, AudioCue.CAMPFIRE_LIGHT, AudioCue.FESTIVAL, AudioCue.DOOR_BUILD -> 35L
             else -> 14L
         }
         try {
@@ -221,9 +235,12 @@ class AdaptiveAudioEngine(context: Context) {
 
     private fun preloadAllCues() {
         val sampleRate = 22050
+        val musicCues = setOf(
+            AudioCue.MUSIC_FARM, AudioCue.MUSIC_TOWN, AudioCue.MUSIC_WOODS,
+            AudioCue.MUSIC_PEAKS, AudioCue.MUSIC_CAVE, AudioCue.MUSIC_TENSION,
+        )
         for (cue in AudioCue.entries) {
-            if (cue == AudioCue.MUSIC_FARM || cue == AudioCue.MUSIC_CAVE || cue == AudioCue.MUSIC_TENSION) continue
-            // Asset-resolution priority: external res/raw/<cue_name> overrides synth automatically
+            if (cue in musicCues) continue
             val resId = appContext.resources.getIdentifier(cue.name.lowercase(), "raw", appContext.packageName)
             if (resId != 0) {
                 soundIds[cue] = soundPool.load(appContext, resId, 1)
@@ -239,7 +256,7 @@ class AdaptiveAudioEngine(context: Context) {
     private fun synthesizeCuePcm(cue: AudioCue, sr: Int): ShortArray {
         val durationSec = when (cue) {
             AudioCue.STOMACH_GROWL -> 0.55f
-            AudioCue.SLEEP_CHIME, AudioCue.TENT_PITCH -> 0.45f
+            AudioCue.SLEEP_CHIME, AudioCue.TENT_PITCH, AudioCue.FESTIVAL -> 0.45f
             AudioCue.UI_TAP -> 0.08f
             else -> 0.24f
         }
@@ -250,7 +267,7 @@ class AdaptiveAudioEngine(context: Context) {
             val t = i.toDouble() / sr
             val env = exp(-t * when (cue) {
                 AudioCue.UI_TAP -> 40.0
-                AudioCue.PICK_ORE, AudioCue.COIN_TRADE -> 14.0
+                AudioCue.PICK_ORE, AudioCue.COIN_TRADE, AudioCue.GEODE_CRACK -> 14.0
                 AudioCue.STOMACH_GROWL -> 4.5
                 else -> 12.0
             })
@@ -270,6 +287,11 @@ class AdaptiveAudioEngine(context: Context) {
                 AudioCue.TENT_PITCH, AudioCue.CAMPFIRE_LIGHT -> lp * 0.45 + sin(2 * PI * 320 * t) * 0.35
                 AudioCue.SLEEP_CHIME -> sin(2 * PI * 523.25 * t) * 0.45 + sin(2 * PI * 659.25 * t) * 0.4
                 AudioCue.MONSTER_HIT -> sin(2 * PI * 160 * t) * 0.6 + noise * 0.4
+                AudioCue.GIFT -> sin(2 * PI * 587.33 * t) * 0.45 + sin(2 * PI * 880 * t) * 0.4
+                AudioCue.GEODE_CRACK -> sin(2 * PI * 940 * t) * 0.5 + noise * 0.45
+                AudioCue.FESTIVAL -> sin(2 * PI * 523.25 * t) * 0.35 + sin(2 * PI * 659.25 * t) * 0.35 + sin(2 * PI * 783.99 * t) * 0.3
+                AudioCue.CHEST_OPEN -> lp * 0.5 + sin(2 * PI * 240 * t) * 0.4
+                AudioCue.DOOR_BUILD -> sin(2 * PI * 180 * t) * 0.55 + sin(2 * PI * 420 * t) * 0.3
                 AudioCue.UI_TAP -> sin(2 * PI * 680 * t) * 0.45
                 else -> 0.0
             }

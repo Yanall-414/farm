@@ -67,6 +67,10 @@ service cloud.firestore {
         (data.slots.size() == 0 || data.slots[0] is map) &&
         data.lostAndFound is list && data.lostAndFound.size() <= 15 &&
         (data.lostAndFound.size() == 0 || data.lostAndFound[0] is map) &&
+        data.chests is list && data.chests.size() <= 16 &&
+        (data.chests.size() == 0 || data.chests[0] is map) &&
+        data.shippingBinItems is list && data.shippingBinItems.size() <= 40 &&
+        (data.shippingBinItems.size() == 0 || data.shippingBinItems[0] is map) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -111,9 +115,26 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidSocialChunk(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.houseTier is int && data.houseTier >= 0 && data.houseTier <= 3 &&
+        data.greenhouseRestored is bool &&
+        data.festivalTokens is int && data.festivalTokens >= 0 && data.festivalTokens <= 100000 &&
+        data.festivalStrawberryUnlocked is bool &&
+        data.ownedTailorGearIds is list && data.ownedTailorGearIds.size() <= 8 &&
+        data.museumArtifacts is list && data.museumArtifacts.size() <= 16 &&
+        data.npcSocials is map && data.npcSocials.size() <= 30 &&
+        data.mailbox is list && data.mailbox.size() <= 40 &&
+        (data.mailbox.size() == 0 || data.mailbox[0] is map) &&
+        data.festivalState is map && data.festivalState.size() <= 12 &&
+        data.lastShippingSummary is map && data.lastShippingSummary.size() <= 8 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidTransaction(data, userId) {
       return data.userId is string && data.userId == userId &&
-        data.txType in ['SELL', 'BUY', 'CRAFT', 'UPGRADE', 'CLINIC_FEE', 'RESCUE_FEE'] &&
+        data.txType in ['SELL', 'BUY', 'CRAFT', 'UPGRADE', 'CLINIC_FEE', 'RESCUE_FEE', 'GEODE_CRACK'] &&
         data.amountGold is int && data.amountGold >= -10000000 && data.amountGold <= 10000000 &&
         data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 160 &&
         data.createdAt is timestamp && data.createdAt <= request.time;
@@ -163,15 +184,15 @@ service cloud.firestore {
           allow list: if false;
 
           allow create: if isOwner(userId) &&
-            incoming().keys().hasAll(['userId', 'slots', 'lostAndFound', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['userId', 'slots', 'lostAndFound', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasAll(['userId', 'slots', 'lostAndFound', 'chests', 'shippingBinItems', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['userId', 'slots', 'lostAndFound', 'chests', 'shippingBinItems', 'createdAt', 'updatedAt']) &&
             isValidInventoryChunk(incoming(), userId);
 
           allow update: if isOwner(userId) &&
             isValidInventoryChunk(incoming(), userId) &&
             incoming().userId == existing().userId &&
             incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['slots', 'lostAndFound', 'updatedAt']);
+            incoming().diff(existing()).affectedKeys().hasOnly(['slots', 'lostAndFound', 'chests', 'shippingBinItems', 'updatedAt']);
 
           allow delete: if false;
         }
@@ -243,6 +264,39 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'coopTier', 'barnTier', 'siloBuilt', 'siloHay',
               'animals', 'machines', 'updatedAt'
+            ]);
+
+          allow delete: if false;
+        }
+
+        match /chunks/social {
+          allow get: if isOwner(userId);
+          allow list: if false;
+
+          allow create: if isOwner(userId) &&
+            incoming().keys().hasAll([
+              'userId', 'houseTier', 'greenhouseRestored', 'festivalTokens',
+              'festivalStrawberryUnlocked', 'ownedTailorGearIds', 'museumArtifacts',
+              'npcSocials', 'mailbox', 'festivalState', 'lastShippingSummary',
+              'createdAt', 'updatedAt'
+            ]) &&
+            incoming().keys().hasOnly([
+              'userId', 'houseTier', 'greenhouseRestored', 'festivalTokens',
+              'festivalStrawberryUnlocked', 'ownedTailorGearIds', 'museumArtifacts',
+              'npcSocials', 'mailbox', 'festivalState', 'lastShippingSummary',
+              'createdAt', 'updatedAt'
+            ]) &&
+            isValidSocialChunk(incoming(), userId);
+
+          allow update: if isOwner(userId) &&
+            isValidSocialChunk(incoming(), userId) &&
+            incoming().userId == existing().userId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'houseTier', 'greenhouseRestored', 'festivalTokens',
+              'festivalStrawberryUnlocked', 'ownedTailorGearIds', 'museumArtifacts',
+              'npcSocials', 'mailbox', 'festivalState', 'lastShippingSummary',
+              'updatedAt'
             ]);
 
           allow delete: if false;

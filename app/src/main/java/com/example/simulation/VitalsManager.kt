@@ -38,6 +38,8 @@ class VitalsManager {
         armorTier: Int = 0,
         inHotSprings: Boolean = false,
         hasInsulatedFlask: Boolean = false,
+        clothingColdBonusC: Float = 0f,
+        clothingHeatCoolingC: Float = 0f,
         tryConsumeAutoSip: () -> Boolean,
     ): TickResult {
         if (realDeltaSec <= 0f) return TickResult(current)
@@ -58,10 +60,10 @@ class VitalsManager {
             Season.AUTUMN -> 15.5f
             Season.WINTER -> -1.5f
         }
-        var ambient = if (zone == ZoneId.CAVERN) {
+        val ambient = if (zone == ZoneId.CAVERN) {
             when {
-                cavernFloor >= 46 -> 41.5f // Volcanic Gold & Lava Depths
-                cavernFloor in 16..30 -> 6.5f // Frozen Iron Caverns
+                cavernFloor >= 46 -> 41.5f
+                cavernFloor in 16..30 -> 6.5f
                 else -> 16.5f
             }
         } else {
@@ -81,7 +83,9 @@ class VitalsManager {
             3 -> 4.0f
             else -> 0f
         }
-        var targetBodyTemp = ambient + 2.5f + (if (ambient < 15f) armorColdProtection else 0f)
+        var targetBodyTemp = ambient + 2.5f +
+            (if (ambient < 18f) armorColdProtection + clothingColdBonusC else 0f) -
+            (if (ambient > 26f) clothingHeatCoolingC else 0f)
         if (time.season == Season.WINTER && !nearCampfire && !lanternLit && zone != ZoneId.CAVERN) {
             targetBodyTemp -= 2.0f
         }
@@ -130,45 +134,27 @@ class VitalsManager {
         var newHp = current.hp + (if (inHotSprings) 10f * realDeltaSec else 0f)
         if (newHunger <= 0f) {
             tenMinHungerAccumulator += inGameMinutes
-            if (tenMinHungerAccumulator >= 10f) {
-                tenMinHungerAccumulator -= 10f
-                newHp -= 2f
-            }
+            if (tenMinHungerAccumulator >= 10f) { tenMinHungerAccumulator -= 10f; newHp -= 2f }
         } else tenMinHungerAccumulator = 0f
 
         if (newThirst <= 0f) {
             tenMinThirstAccumulator += inGameMinutes
-            if (tenMinThirstAccumulator >= 10f) {
-                tenMinThirstAccumulator -= 10f
-                newHp -= 3f
-            }
+            if (tenMinThirstAccumulator >= 10f) { tenMinThirstAccumulator -= 10f; newHp -= 3f }
         } else tenMinThirstAccumulator = 0f
 
         if ((newBodyTemp < 15f || newBodyTemp > 40f) && !inHotSprings) {
             tenMinTempAccumulator += inGameMinutes
-            if (tenMinTempAccumulator >= 10f) {
-                tenMinTempAccumulator -= 10f
-                newHp -= 2.5f
-            }
+            if (tenMinTempAccumulator >= 10f) { tenMinTempAccumulator -= 10f; newHp -= 2.5f }
         } else tenMinTempAccumulator = 0f
 
         newHp = newHp.coerceIn(0f, current.maxHp)
         val updated = current.copy(
-            hp = newHp,
-            stamina = newStamina,
-            hunger = newHunger,
-            thirst = newThirst,
-            bodyTempC = newBodyTemp,
-            ambientTempC = ambient,
-            sicknessRemainingMinutes = newSickness,
+            hp = newHp, stamina = newStamina, hunger = newHunger, thirst = newThirst,
+            bodyTempC = newBodyTemp, ambientTempC = ambient, sicknessRemainingMinutes = newSickness,
         )
         return TickResult(
-            vitals = updated,
-            triggeredCues = cues,
-            autoSipTriggered = autoSipHappened,
-            collapseFromStamina = isSprinting && newStamina <= 0f,
-            collapseFromHp = newHp <= 0f,
-            statusMessage = message,
+            vitals = updated, triggeredCues = cues, autoSipTriggered = autoSipHappened,
+            collapseFromStamina = isSprinting && newStamina <= 0f, collapseFromHp = newHp <= 0f, statusMessage = message,
         )
     }
 

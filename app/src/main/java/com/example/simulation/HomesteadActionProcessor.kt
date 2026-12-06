@@ -8,17 +8,17 @@ import com.example.domain.CraftingRecipe
 import com.example.domain.GameStateSnapshot
 import com.example.domain.HudModal
 import com.example.domain.InventorySlot
-import com.example.domain.ItemCategory
 import com.example.domain.ItemDatabase
 import com.example.domain.NodeKind
 import com.example.domain.Season
+import com.example.domain.ShippingLineItem
+import com.example.domain.ShippingSummary
 import com.example.domain.ToolTier
 import com.example.domain.ToolType
 import com.example.domain.WaterBody
 import com.example.domain.WorldNode
 import com.example.domain.ZoneId
 import com.example.engine.ImpactEvent
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -49,17 +49,21 @@ class HomesteadActionProcessor(
     private val livestockManager: LivestockManager = LivestockManager(inventoryManager),
     private val fishingAndHuntManager: FishingAndHuntManager = FishingAndHuntManager(inventoryManager),
     private val machineManager: MachineManager = MachineManager(inventoryManager),
+    val socialManager: SocialManager = SocialManager(inventoryManager),
+    val festivalManager: FestivalManager = FestivalManager(inventoryManager),
+    val chestAndHouseManager: ChestAndHouseManager = ChestAndHouseManager(inventoryManager),
 ) {
     private val farmExecutor = FarmActionExecutor(inventoryManager, vitalsManager, farmSeasonManager)
 
     fun recalculateDerived(snap: GameStateSnapshot): GameStateSnapshot {
-        val def = snap.selectedItemDef
-        val cameraMode = if (snap.activeZone == ZoneId.HOMESTEAD && def?.triggersGridMode == true) CameraMode.GRID_MODE else CameraMode.ORBIT
-        return snap.copy(
+        val socialReady = socialManager.ensureInitialized(snap)
+        val def = socialReady.selectedItemDef
+        val cameraMode = if (socialReady.activeZone == ZoneId.HOMESTEAD && def?.triggersGridMode == true) CameraMode.GRID_MODE else CameraMode.ORBIT
+        return socialReady.copy(
             cameraMode = cameraMode,
-            contextualAction = ContextualActionResolver.resolve(snap),
-            totalWeightKg = inventoryManager.totalWeightKg(snap.slots),
-            inHotSprings = ZoneWorldBuilder.isInHotSprings(snap.activeZone, snap.playerX, snap.playerZ),
+            contextualAction = ContextualActionResolver.resolve(socialReady),
+            totalWeightKg = inventoryManager.totalWeightKg(socialReady.slots),
+            inHotSprings = ZoneWorldBuilder.isInHotSprings(socialReady.activeZone, socialReady.playerX, socialReady.playerZ),
         )
     }
 
@@ -76,22 +80,29 @@ class HomesteadActionProcessor(
             "SLEEP_HOME", "SLEEP_TENT" -> ActionOutcome(initialSnap, openModal = HudModal.SLEEP_PROMPT)
             "OPEN_MARKET" -> ActionOutcome(initialSnap, openModal = HudModal.MARKET)
             "OPEN_SMITHY" -> ActionOutcome(initialSnap, openModal = HudModal.SMITHY)
+            "OPEN_CARPENTRY" -> ActionOutcome(initialSnap, openModal = HudModal.CARPENTRY)
+            "OPEN_TAILOR" -> ActionOutcome(initialSnap, openModal = HudModal.TAILOR)
+            "OPEN_MAILBOX" -> ActionOutcome(initialSnap, openModal = HudModal.MAILBOX)
+            "OPEN_FESTIVAL" -> ActionOutcome(initialSnap, openModal = HudModal.FESTIVAL)
             "OPEN_LIVESTOCK" -> ActionOutcome(initialSnap, openModal = HudModal.LIVESTOCK)
+            "OPEN_CHEST" -> chestAndHouseManager.openChest(initialSnap, act.targetId)
             "OPEN_MACHINE" -> ActionOutcome(initialSnap.copy(activeMachineNodeId = act.targetId), openModal = HudModal.ARTISAN_MACHINE)
+            "OPEN_SMELTER" -> ActionOutcome(initialSnap.copy(activeSmelterNodeId = act.targetId), openModal = HudModal.SMELTER)
+            "TALK_NPC" -> socialManager.talkToNpc(initialSnap, act.targetId)?.let { it.copy(snapshot = recalculateDerived(it.snapshot)) }
+            "COLLECT_EGG" -> festivalManager.collectEggTarget(initialSnap, act.targetId)?.let { it.copy(snapshot = recalculateDerived(it.snapshot)) }
+            "INSPECT_GREENHOUSE" -> {
+                val msg = if (initialSnap.time.year >= 2) "Visit Maya's Carpentry in Willow Town to restore Greenhouse (35,000 G)!"
+                else "Collapsed Glasshouse — Maya can restore this starting Year 2 (35,000 G)."
+                ActionOutcome(initialSnap.copy(statusBanner = msg), bannerDurationSec = 3.2f)
+            }
             "COLLECT_MACHINE" -> {
                 val (nextSnap, itemName) = machineManager.collectMachineOutput(initialSnap, act.targetId) ?: return null
                 ActionOutcome(recalculateDerived(nextSnap), cues = if (itemName.isNotEmpty()) listOf(AudioCue.COIN_TRADE to true) else emptyList(), bannerDurationSec = 2.5f)
             }
-            "INTERACT_ANIMAL" -> livestockManager.interactWithAnimal(initialSnap, act.targetId)?.let {
-                it.copy(snapshot = recalculateDerived(it.snapshot))
-            }
+            "INTERACT_ANIMAL" -> livestockManager.interactWithAnimal(initialSnap, act.targetId)?.let { it.copy(snapshot = recalculateDerived(it.snapshot)) }
             "START_FISHING" -> fishingAndHuntManager.startFishing(initialSnap, WaterBody.fromRaw(act.targetId))
-            "COLLECT_SNARE" -> machineManager.collectSnareTrap(initialSnap, act.targetId)?.let {
-                it.copy(snapshot = recalculateDerived(it.snapshot))
-            }
-            "PLACE_TECH" -> machineManager.placeItemFromHotbar(initialSnap, selected ?: return null)?.let {
-                it.copy(snapshot = recalculateDerived(it.snapshot))
-            }
+            "COLLECT_SNARE" -> machineManager.collectSnareTrap(initialSnap, act.targetId)?.let { it.copy(snapshot = recalculateDerived(it.snapshot)) }
+            "PLACE_TECH" -> machineManager.placeItemFromHotbar(initialSnap, selected ?: return null)?.let { it.copy(snapshot = recalculateDerived(it.snapshot)) }
             "CUT_GRASS_HAY" -> {
                 val (nextSlots, added) = inventoryManager.addItem(initialSnap.slots, "hay", 1)
                 val nextHay = if (!added && initialSnap.siloBuilt && initialSnap.siloHay < LivestockManager.MAX_SILO_HAY) initialSnap.siloHay + 1 else initialSnap.siloHay
@@ -104,28 +115,13 @@ class HomesteadActionProcessor(
                     triggerSwing = true, bannerDurationSec = 2.0f, staminaCollapse = collapsed,
                 )
             }
-            "OPEN_SMELTER" -> ActionOutcome(initialSnap.copy(activeSmelterNodeId = act.targetId), openModal = HudModal.SMELTER)
-            "COLLECT_SMELT" -> null
-            "USE_PORTAL" -> if (act.targetId == "CAVERN") {
-                ActionOutcome(initialSnap, openModal = HudModal.CAVERN_ELEVATOR)
-            } else {
-                ActionOutcome(initialSnap, openPortalTarget = act.targetId)
-            }
+            "USE_PORTAL" -> if (act.targetId == "CAVERN") ActionOutcome(initialSnap, openModal = HudModal.CAVERN_ELEVATOR)
+            else ActionOutcome(initialSnap, openPortalTarget = act.targetId)
             "DESCEND_LADDER" -> ActionOutcome(initialSnap, descendFloor = (initialSnap.cavernFloor + 1).coerceAtMost(60))
             "WEAPON_ATTACK" -> if (initialSnap.activeZone in setOf(ZoneId.MISTY_WOODS, ZoneId.NORTHERN_PEAKS) && selectedDef?.toolType == ToolType.WEAPON) {
                 fishingAndHuntManager.attackWildlifeMelee(initialSnap, ::recalculateDerived) ?: cavernManager.executeWeaponAttack(initialSnap, ::recalculateDerived)
             } else cavernManager.executeWeaponAttack(initialSnap, ::recalculateDerived)
-            "SHIP_BIN" -> {
-                val slot = selected ?: return null
-                val def = selectedDef ?: return null
-                val updatedSlots = inventoryManager.removeAtSlot(initialSnap.slots, slot.slotIndex, 1)
-                val earned = inventoryManager.sellPricePerUnit(slot, def)
-                ActionOutcome(
-                    snapshot = recalculateDerived(initialSnap.copy(slots = updatedSlots, shippingBinGoldPending = initialSnap.shippingBinGoldPending + earned)),
-                    cues = listOf(AudioCue.COIN_TRADE to true),
-                    popups = listOf(WorldPopupEffect(HomesteadWorld.SHIPPING_BIN_X, 1.4f, HomesteadWorld.SHIPPING_BIN_Z, "+$earned G Queued", 0xFFE9AE38)),
-                )
-            }
+            "SHIP_BIN" -> shipSelectedItem(initialSnap, selected ?: return null)
             "BREAK_RIVER_ICE" -> {
                 val tier = initialSnap.toolTiers[ToolType.PICKAXE] ?: ToolTier.PRIMITIVE
                 val (nextVitals, collapsed) = vitalsManager.spendToolStamina(initialSnap.vitals, tier, isMining = true)
@@ -176,10 +172,49 @@ class HomesteadActionProcessor(
             "PITCH_TENT", "PLACE_CAMPFIRE", "PLACE_LIGHTNING_ROD", "PLACE_FURNACE" -> placeWorldDeployable(initialSnap, act.targetKind, selected ?: return null)
             "HARVEST_CROP" -> farmExecutor.executeHarvestCrop(initialSnap, ::recalculateDerived)
             "HARVEST_TREE" -> farmExecutor.executeHarvestFruitTree(initialSnap, act.targetId, ::recalculateDerived)
-            "TILL_SOIL", "WATER_SOIL", "FERTILIZE_TILE", "PLANT_SEED", "PLANT_SAPLING" -> farmExecutor.executeFarmTileAction(initialSnap, act.targetKind, ::recalculateDerived)
+            "TILL_SOIL", "WATER_SOIL", "FERTILIZE_TILE", "PLANT_SEED", "PLANT_SAPLING", "PLANT_WILDCARD_TREE" ->
+                farmExecutor.executeFarmTileAction(initialSnap, act.targetKind, ::recalculateDerived)
             "HIT_NODE" -> executeHitNode(initialSnap, act.targetId)
             else -> null
         }
+    }
+
+    fun executeSecondaryAction(initialSnap: GameStateSnapshot): ActionOutcome? {
+        val act = initialSnap.contextualAction
+        if (act.secondaryLabel == null) return null
+        return when (act.secondaryTargetKind) {
+            "GIFT_NPC" -> {
+                val slotIdx = initialSnap.selectedSlot?.slotIndex ?: return null
+                socialManager.giftToNpc(initialSnap, act.secondaryTargetId, slotIdx)?.let {
+                    it.copy(snapshot = recalculateDerived(it.snapshot))
+                }
+            }
+            "PICK_UP_NODE" -> machineManager.reclaimDeployable(initialSnap, act.secondaryTargetId)?.let {
+                it.copy(snapshot = recalculateDerived(it.snapshot))
+            }
+            else -> null
+        }
+    }
+
+    private fun shipSelectedItem(snap: GameStateSnapshot, slot: InventorySlot): ActionOutcome? {
+        val def = slot.itemId?.let { ItemDatabase.get(it) } ?: return null
+        val updatedSlots = inventoryManager.removeAtSlot(snap.slots, slot.slotIndex, 1)
+        val unitPrice = inventoryManager.sellPricePerUnit(slot, def)
+        val curItems = snap.shippingBinItems.toMutableList()
+        val matchIdx = curItems.indexOfFirst { it.itemId == def.id && it.quality == slot.quality && it.unitPrice == unitPrice }
+        if (matchIdx >= 0) {
+            val prev = curItems[matchIdx]
+            curItems[matchIdx] = prev.copy(quantity = prev.quantity + 1)
+        } else {
+            curItems += ShippingLineItem(def.id, def.name, 1, slot.quality, unitPrice)
+        }
+        return ActionOutcome(
+            snapshot = recalculateDerived(
+                snap.copy(slots = updatedSlots, shippingBinGoldPending = snap.shippingBinGoldPending + unitPrice, shippingBinItems = curItems)
+            ),
+            cues = listOf(AudioCue.COIN_TRADE to true),
+            popups = listOf(WorldPopupEffect(HomesteadWorld.SHIPPING_BIN_X, 1.4f, HomesteadWorld.SHIPPING_BIN_Z, "+$unitPrice G Queued", 0xFFE9AE38)),
+        )
     }
 
     private fun attachTapper(snap: GameStateSnapshot, treeId: String, slot: InventorySlot): ActionOutcome {
@@ -260,56 +295,72 @@ class HomesteadActionProcessor(
         } else inventoryManager.removeAtSlot(snap.slots, slotIndex, 1)
 
         val v = snap.vitals
+        val nextMaxHp = (v.maxHp + eff.maxHpDelta).coerceIn(100f, 200f)
+        val nextMaxStam = (v.maxStamina + eff.maxStaminaDelta).coerceIn(100f, 250f)
         val nextVitals = v.copy(
-            hp = (v.hp + eff.hpDelta).coerceIn(0f, v.maxHp),
-            stamina = (v.stamina + eff.staminaDelta).coerceIn(0f, v.maxStamina),
+            maxHp = nextMaxHp,
+            maxStamina = nextMaxStam,
+            hp = (v.hp + eff.hpDelta).coerceIn(0f, nextMaxHp),
+            stamina = (v.stamina + eff.staminaDelta).coerceIn(0f, nextMaxStam),
             hunger = (v.hunger + eff.hungerDelta).coerceIn(0f, 100f),
             thirst = (v.thirst + eff.thirstDelta).coerceIn(0f, 100f),
             bodyTempC = (v.bodyTempC + eff.tempDeltaC).coerceIn(-10f, 55f),
             sicknessRemainingMinutes = when {
-                eff.curesSickness -> 0f
-                eff.causesSickness -> 60f
-                else -> v.sicknessRemainingMinutes
+                eff.curesSickness -> 0f; eff.causesSickness -> 60f; else -> v.sicknessRemainingMinutes
             },
             miningSpeedBuff = v.miningSpeedBuff || eff.grantsMiningBuff,
         )
+        val bonusNote = when {
+            eff.maxStaminaDelta > 0f -> "Max Stamina -> ${nextMaxStam.toInt()}!"
+            eff.maxHpDelta > 0f -> "Max HP -> ${nextMaxHp.toInt()}!"
+            else -> null
+        }
         return ActionOutcome(
-            snapshot = recalculateDerived(snap.copy(slots = updatedSlots, vitals = nextVitals, statusBanner = if (bannerOnSuccess) "Consumed ${def.name}" else snap.statusBanner)),
+            snapshot = recalculateDerived(snap.copy(slots = updatedSlots, vitals = nextVitals, statusBanner = bonusNote ?: if (bannerOnSuccess) "Consumed ${def.name}" else snap.statusBanner)),
             cues = listOf(def.audioCue to true),
-            popups = listOf(WorldPopupEffect(snap.playerX, py + 1.9f, snap.playerZ, "Used ${def.name}", 0xFF5CE08E)),
-            bannerDurationSec = if (bannerOnSuccess) 2.5f else 0f,
+            popups = listOf(WorldPopupEffect(snap.playerX, py + 1.9f, snap.playerZ, bonusNote ?: "Used ${def.name}", 0xFF5CE08E)),
+            bannerDurationSec = if (bonusNote != null || bannerOnSuccess) 2.8f else 0f,
+            triggerCloudSync = bonusNote != null,
         )
     }
 
     fun applySleep(snap: GameStateSnapshot, coordinator: CombatZoneCoordinator): Pair<GameStateSnapshot, Int> {
         val outcome = timeManager.resolveSleep(snap.time, snap.gold, forcePassOut = false)
         val payout = snap.shippingBinGoldPending
+        val summary = if (payout > 0 || snap.shippingBinItems.isNotEmpty()) {
+            ShippingSummary(outcome.nextTime.day, outcome.nextTime.season, outcome.nextTime.year, snap.shippingBinItems, payout)
+        } else null
         val farmOvernight = farmSeasonManager.processOvernight(
             snap.time, outcome.nextTime, snap.farmTiles, snap.fruitTrees, snap.worldNodes,
-            snap.machineJobs, snap.animals, snap.siloHay,
+            snap.machineJobs, snap.animals, snap.siloHay, greenhouseRestored = snap.greenhouseRestored,
         )
         val upg = coordinator.resolvePendingToolUpgrade(snap, outcome.nextTime.totalAbsoluteDay)
         val nextExploration = machineManager.triggerOvernightSnareTraps(coordinator.respawnExplorationNodes(snap.explorationNodes, outcome.nextTime.day))
-        val nextSnap = recalculateDerived(
-            snap.copy(
-                gold = (snap.gold - outcome.goldPenalty + payout).coerceAtLeast(0),
-                shippingBinGoldPending = 0,
-                time = outcome.nextTime,
-                vitals = snap.vitals.copy(hp = snap.vitals.maxHp * outcome.hpFraction, stamina = snap.vitals.maxStamina * outcome.staminaFraction, deepSleepBuff = outcome.deepSleepBuff, miningSpeedBuff = false),
-                slots = upg.slots, toolTiers = upg.toolTiers, pendingToolUpgrade = upg.pendingJob,
-                farmTiles = farmOvernight.farmTiles, fruitTrees = farmOvernight.fruitTrees, worldNodes = farmOvernight.worldNodes,
-                machineJobs = farmOvernight.machineJobs, animals = farmOvernight.animals, siloHay = farmOvernight.siloHay,
-                explorationNodes = nextExploration, riverIceBroken = farmOvernight.riverIceBroken, snowCoverAmount = farmOvernight.snowCoverAmount,
-                activeModal = HudModal.NONE,
+        var overnightSnap = snap.copy(
+            gold = (snap.gold - outcome.goldPenalty + payout).coerceAtLeast(0),
+            shippingBinGoldPending = 0, shippingBinItems = emptyList(), lastShippingSummary = summary,
+            time = outcome.nextTime,
+            vitals = snap.vitals.copy(hp = snap.vitals.maxHp * outcome.hpFraction, stamina = snap.vitals.maxStamina * outcome.staminaFraction, deepSleepBuff = outcome.deepSleepBuff, miningSpeedBuff = false),
+            slots = upg.slots, toolTiers = upg.toolTiers, pendingToolUpgrade = upg.pendingJob,
+            farmTiles = farmOvernight.farmTiles, fruitTrees = farmOvernight.fruitTrees, worldNodes = farmOvernight.worldNodes,
+            machineJobs = farmOvernight.machineJobs, animals = farmOvernight.animals, siloHay = farmOvernight.siloHay,
+            explorationNodes = nextExploration, riverIceBroken = farmOvernight.riverIceBroken, snowCoverAmount = farmOvernight.snowCoverAmount,
+            activeModal = if (summary != null) HudModal.SHIPPING_SUMMARY else HudModal.NONE,
+        )
+        overnightSnap = socialManager.processOvernight(overnightSnap, outcome.nextTime)
+        overnightSnap = festivalManager.prepareFestivalForDay(overnightSnap, outcome.nextTime)
+        val festBanner = overnightSnap.festivalState?.let { "Today: ${it.kind.title} in Willow Town!" }
+        return recalculateDerived(
+            overnightSnap.copy(
                 statusBanner = listOfNotNull(
+                    festBanner,
                     "${outcome.nextTime.season.displayName} Day ${outcome.nextTime.day} (${outcome.nextTime.weather.displayName})",
-                    if (outcome.deepSleepBuff) "Deep Sleep +15%" else null,
+                    if (outcome.deepSleepBuff) (if (snap.houseNurseryUnlocked) "Nursery Rest +25%" else "Deep Sleep +15%") else null,
                     if (payout > 0) "+$payout G Shipped" else null,
                     upg.note, farmOvernight.extraBanner,
                 ).joinToString(" • "),
             )
-        )
-        return nextSnap to payout
+        ) to payout
     }
 
     fun applyClinicRescue(snap: GameStateSnapshot): Pair<GameStateSnapshot, Int> {
@@ -318,7 +369,7 @@ class HomesteadActionProcessor(
         val outcome = timeManager.resolveSleep(snap.time, snap.gold, forcePassOut = true)
         val farmOvernight = farmSeasonManager.processOvernight(
             snap.time, outcome.nextTime, snap.farmTiles, snap.fruitTrees, snap.worldNodes,
-            snap.machineJobs, snap.animals, snap.siloHay,
+            snap.machineJobs, snap.animals, snap.siloHay, greenhouseRestored = snap.greenhouseRestored,
         )
         val report = ClinicIncidentReport(
             title = "Village Clinic Rescue",
@@ -326,26 +377,26 @@ class HomesteadActionProcessor(
             goldLost = penalty,
             recoveredNote = if (dropped.isNotEmpty()) "${dropped.size} items stored at Lost & Found." else "All tools safely kept.",
         )
-        val next = recalculateDerived(
-            snap.copy(
-                gold = (snap.gold - penalty).coerceAtLeast(0), time = outcome.nextTime,
-                vitals = snap.vitals.copy(hp = snap.vitals.maxHp * 0.75f, stamina = snap.vitals.maxStamina * 0.65f, hunger = 60f, thirst = 65f, bodyTempC = 24.0f, sicknessRemainingMinutes = 0f, miningSpeedBuff = false),
-                activeZone = ZoneId.HOMESTEAD, cavernFloor = 0, playerX = -4.0f, playerZ = -6.0f,
-                cavernNodes = emptyList(), activeMonsters = emptyList(), wildlife = emptyList(), activeArrows = emptyList(), lockOnTargetId = null,
-                slots = keptSlots, farmTiles = farmOvernight.farmTiles, fruitTrees = farmOvernight.fruitTrees, worldNodes = farmOvernight.worldNodes,
-                machineJobs = farmOvernight.machineJobs, animals = farmOvernight.animals, siloHay = farmOvernight.siloHay,
-                riverIceBroken = farmOvernight.riverIceBroken, snowCoverAmount = farmOvernight.snowCoverAmount,
-                lostAndFound = (snap.lostAndFound + dropped).take(15), activeModal = HudModal.CLINIC_REPORT, clinicReport = report,
-            )
+        var next = snap.copy(
+            gold = (snap.gold - penalty).coerceAtLeast(0), time = outcome.nextTime,
+            vitals = snap.vitals.copy(hp = snap.vitals.maxHp * 0.75f, stamina = snap.vitals.maxStamina * 0.65f, hunger = 60f, thirst = 65f, bodyTempC = 24.0f, sicknessRemainingMinutes = 0f, miningSpeedBuff = false),
+            activeZone = ZoneId.HOMESTEAD, cavernFloor = 0, playerX = -4.0f, playerZ = -6.0f,
+            cavernNodes = emptyList(), activeMonsters = emptyList(), wildlife = emptyList(), activeArrows = emptyList(), lockOnTargetId = null,
+            slots = keptSlots, farmTiles = farmOvernight.farmTiles, fruitTrees = farmOvernight.fruitTrees, worldNodes = farmOvernight.worldNodes,
+            machineJobs = farmOvernight.machineJobs, animals = farmOvernight.animals, siloHay = farmOvernight.siloHay,
+            riverIceBroken = farmOvernight.riverIceBroken, snowCoverAmount = farmOvernight.snowCoverAmount,
+            lostAndFound = (snap.lostAndFound + dropped).take(15), activeModal = HudModal.CLINIC_REPORT, clinicReport = report,
         )
-        return next to penalty
+        next = socialManager.processOvernight(next, outcome.nextTime)
+        next = festivalManager.prepareFestivalForDay(next, outcome.nextTime)
+        return recalculateDerived(next) to penalty
     }
 
     fun applyForcedPassOut(snap: GameStateSnapshot, fromStamina: Boolean, coordinator: CombatZoneCoordinator): GameStateSnapshot {
         val outcome = timeManager.resolveSleep(snap.time, snap.gold, forcePassOut = true)
         val farmOvernight = farmSeasonManager.processOvernight(
             snap.time, outcome.nextTime, snap.farmTiles, snap.fruitTrees, snap.worldNodes,
-            snap.machineJobs, snap.animals, snap.siloHay,
+            snap.machineJobs, snap.animals, snap.siloHay, greenhouseRestored = snap.greenhouseRestored,
         )
         val upg = coordinator.resolvePendingToolUpgrade(snap, outcome.nextTime.totalAbsoluteDay)
         val report = ClinicIncidentReport(
@@ -354,26 +405,32 @@ class HomesteadActionProcessor(
             goldLost = outcome.goldPenalty,
             recoveredNote = "Woke with 50% Stamina. Rest before midnight for Deep Sleep (+15% efficiency).",
         )
-        return recalculateDerived(
-            snap.copy(
-                gold = (snap.gold - outcome.goldPenalty).coerceAtLeast(0), time = outcome.nextTime,
-                vitals = snap.vitals.copy(hp = snap.vitals.maxHp * 0.85f, stamina = snap.vitals.maxStamina * 0.50f, deepSleepBuff = false, miningSpeedBuff = false),
-                activeZone = ZoneId.HOMESTEAD, cavernFloor = 0, playerX = -4.0f, playerZ = -6.0f,
-                cavernNodes = emptyList(), activeMonsters = emptyList(), wildlife = emptyList(), activeArrows = emptyList(), lockOnTargetId = null,
-                slots = upg.slots, toolTiers = upg.toolTiers, pendingToolUpgrade = upg.pendingJob,
-                farmTiles = farmOvernight.farmTiles, fruitTrees = farmOvernight.fruitTrees, worldNodes = farmOvernight.worldNodes,
-                machineJobs = farmOvernight.machineJobs, animals = farmOvernight.animals, siloHay = farmOvernight.siloHay,
-                riverIceBroken = farmOvernight.riverIceBroken, snowCoverAmount = farmOvernight.snowCoverAmount,
-                activeModal = HudModal.CLINIC_REPORT, clinicReport = report,
-            )
+        var next = snap.copy(
+            gold = (snap.gold - outcome.goldPenalty).coerceAtLeast(0), time = outcome.nextTime,
+            vitals = snap.vitals.copy(hp = snap.vitals.maxHp * 0.85f, stamina = snap.vitals.maxStamina * 0.50f, deepSleepBuff = false, miningSpeedBuff = false),
+            activeZone = ZoneId.HOMESTEAD, cavernFloor = 0, playerX = -4.0f, playerZ = -6.0f,
+            cavernNodes = emptyList(), activeMonsters = emptyList(), wildlife = emptyList(), activeArrows = emptyList(), lockOnTargetId = null,
+            slots = upg.slots, toolTiers = upg.toolTiers, pendingToolUpgrade = upg.pendingJob,
+            farmTiles = farmOvernight.farmTiles, fruitTrees = farmOvernight.fruitTrees, worldNodes = farmOvernight.worldNodes,
+            machineJobs = farmOvernight.machineJobs, animals = farmOvernight.animals, siloHay = farmOvernight.siloHay,
+            riverIceBroken = farmOvernight.riverIceBroken, snowCoverAmount = farmOvernight.snowCoverAmount,
+            activeModal = HudModal.CLINIC_REPORT, clinicReport = report,
         )
+        next = socialManager.processOvernight(next, outcome.nextTime)
+        next = festivalManager.prepareFestivalForDay(next, outcome.nextTime)
+        return recalculateDerived(next)
     }
 
     fun applyCraft(snap: GameStateSnapshot, recipe: CraftingRecipe): ActionOutcome? {
+        if (recipe.requiresKitchen && !snap.houseKitchenUnlocked) {
+            return ActionOutcome(snap.copy(statusBanner = "Build Farmhouse Kitchen at Maya's Carpentry (5,000 G) to cook this!"), bannerDurationSec = 2.8f)
+        }
         val nearFire = snap.nodesForActiveZone().any {
             it.isActive && it.kind == NodeKind.CAMPFIRE && HomesteadWorld.distance(snap.playerX, snap.playerZ, it.x, it.z) <= 5.5f
         }
-        if (recipe.requiresCampfire && !nearFire) return ActionOutcome(snap.copy(statusBanner = "Stand near an active Campfire to cook this!"), bannerDurationSec = 2.5f)
+        if (recipe.requiresCampfire && !nearFire && !snap.houseKitchenUnlocked) {
+            return ActionOutcome(snap.copy(statusBanner = "Stand near an active Campfire (or build Kitchen) to cook this!"), bannerDurationSec = 2.6f)
+        }
         for ((ingId, reqQty) in recipe.ingredients) {
             if (inventoryManager.countItem(snap.slots, ingId) < reqQty) return null
         }
@@ -382,7 +439,10 @@ class HomesteadActionProcessor(
         val (finalSlots, added) = inventoryManager.addItem(workingSlots, recipe.outputItemId, recipe.outputQty)
         if (!added) return ActionOutcome(snap.copy(statusBanner = "No free slot in pack!"), bannerDurationSec = 2.5f)
         val outName = ItemDatabase.get(recipe.outputItemId)?.name ?: recipe.outputItemId
-        return ActionOutcome(snapshot = recalculateDerived(snap.copy(slots = finalSlots, statusBanner = "Crafted $outName x${recipe.outputQty}!")), cues = listOf(AudioCue.CAMPFIRE_LIGHT to true), bannerDurationSec = 2.5f)
+        return ActionOutcome(
+            snapshot = recalculateDerived(snap.copy(slots = finalSlots, statusBanner = "Crafted $outName x${recipe.outputQty}!")),
+            cues = listOf(AudioCue.CAMPFIRE_LIGHT to true), bannerDurationSec = 2.5f,
+        )
     }
 
     private fun executeHitNode(snap: GameStateSnapshot, targetId: String): ActionOutcome? {
@@ -406,19 +466,24 @@ class HomesteadActionProcessor(
         var updatedNodes = zoneNodes.map { if (it.id == node.id) it.copy(hp = newHp, respawnDay = snap.time.day + 2) else it }
 
         if (newHp == 0) {
-            val drops = when (node.kind) {
-                NodeKind.OAK_TREE -> listOf("wood" to Random.nextInt(12, 16), "sap" to 2)
-                NodeKind.PINE_TREE -> listOf("wood" to Random.nextInt(12, 16), "pine_tar" to 1)
-                NodeKind.HARDWOOD_MAPLE -> listOf("hardwood" to Random.nextInt(8, 11))
-                NodeKind.STONE_BOULDER -> listOf("stone" to 4)
-                NodeKind.COPPER_NODE -> listOf("copper_ore" to 2, "stone" to 2)
-                NodeKind.CAVE_ROCK -> listOf((node.oreVariant.ifBlank { "stone" }) to Random.nextInt(1, 3), "stone" to 1)
-                NodeKind.WILD_BERRY_BUSH -> listOf("wild_berry" to 2)
-                NodeKind.WILD_FLOWER -> listOf("wild_flower" to 1)
-                NodeKind.MEDICINAL_HERB -> listOf("medicinal_herb" to 1)
-                NodeKind.EDIBLE_MUSHROOM -> listOf("edible_mushroom" to 1)
-                NodeKind.TOXIC_MUSHROOM -> listOf("toxic_mushroom" to 1)
-                else -> emptyList()
+            val drops = mutableListOf<Pair<String, Int>>()
+            when (node.kind) {
+                NodeKind.OAK_TREE -> { drops += "wood" to Random.nextInt(12, 16); drops += "sap" to 2; drops += "acorn" to 1 }
+                NodeKind.PINE_TREE -> { drops += "wood" to Random.nextInt(12, 16); drops += "pine_tar" to 1; drops += "pinecone" to 1 }
+                NodeKind.HARDWOOD_MAPLE -> drops += "hardwood" to Random.nextInt(8, 11)
+                NodeKind.STONE_BOULDER -> drops += "stone" to 4
+                NodeKind.COPPER_NODE -> { drops += "copper_ore" to 2; drops += "stone" to 2 }
+                NodeKind.CAVE_ROCK -> {
+                    drops += (node.oreVariant.ifBlank { "stone" }) to Random.nextInt(1, 3)
+                    drops += "stone" to 1
+                    cavernManager.rollGeodeDropForFloor(snap.cavernFloor)?.let { drops += it to 1 }
+                }
+                NodeKind.WILD_BERRY_BUSH -> drops += "wild_berry" to 2
+                NodeKind.WILD_FLOWER -> drops += "wild_flower" to 1
+                NodeKind.MEDICINAL_HERB -> drops += "medicinal_herb" to 1
+                NodeKind.EDIBLE_MUSHROOM -> drops += "edible_mushroom" to 1
+                NodeKind.TOXIC_MUSHROOM -> drops += "toxic_mushroom" to 1
+                else -> {}
             }
             for ((itemId, qty) in drops) {
                 val res = inventoryManager.addItem(nextSlots, itemId, qty)
@@ -436,9 +501,7 @@ class HomesteadActionProcessor(
             }
         }
         val cue = when {
-            isTree -> AudioCue.AXE_WOOD
-            isMining -> AudioCue.PICK_ORE
-            else -> AudioCue.HOE_TILL
+            isTree -> AudioCue.AXE_WOOD; isMining -> AudioCue.PICK_ORE; else -> AudioCue.HOE_TILL
         }
         val impact = when {
             isTree -> ImpactEvent(node.x, ny + 1.1f, node.z, 0.68f, 0.46f, 0.25f, 14, 0.14f)

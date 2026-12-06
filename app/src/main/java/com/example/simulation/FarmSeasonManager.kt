@@ -37,6 +37,7 @@ class FarmSeasonManager {
         machineJobs: List<ArtisanMachineJob> = emptyList(),
         animals: List<FarmAnimalState> = emptyList(),
         siloHay: Int = 0,
+        greenhouseRestored: Boolean = false,
     ): OvernightFarmResult {
         val isWinter = nextTime.season == Season.WINTER
         val isAutoWater = nextTime.weather.autoWaters
@@ -45,82 +46,63 @@ class FarmSeasonManager {
 
         val rng = Random(nextTime.year * 10000 + nextTime.season.ordinal * 100 + nextTime.day)
 
-        // 1. Update Crops, Freeze Winter Soil, Clear Out-of-Season Crops
         val nextTiles = tiles.mapValues { (_, tile) ->
-            if (isWinter) {
-                // Outdoor farm soil freezes & non-greenhouse crops wither
+            val inGh = greenhouseRestored && HomesteadWorld.isGreenhouseCell(tile.gx, tile.gz)
+            if (isWinter && !inGh) {
                 tile.copy(
-                    watered = false,
-                    frozen = tile.tilled,
-                    seedId = null,
-                    growthDays = 0,
-                    readyToHarvest = false,
-                    isGiant = false,
+                    watered = false, frozen = tile.tilled, seedId = null,
+                    growthDays = 0, readyToHarvest = false, isGiant = false,
                 )
             } else {
                 val sid = tile.seedId
                 val species = CropCatalog.cropBySeed(sid)
                 if (sid != null && species != null) {
-                    if (nextTime.season !in species.seasons) {
-                        // Season changed out from under crop -> wither
+                    if (!inGh && nextTime.season !in species.seasons) {
                         tile.copy(
-                            frozen = false,
-                            watered = isAutoWater,
-                            seedId = null,
-                            growthDays = 0,
-                            readyToHarvest = false,
-                            isGiant = false,
+                            frozen = false, watered = isAutoWater, seedId = null,
+                            growthDays = 0, readyToHarvest = false, isGiant = false,
                         )
                     } else if (tile.watered && !tile.readyToHarvest) {
                         val gd = tile.growthDays + 1
                         tile.copy(
-                            frozen = false,
-                            growthDays = gd,
-                            watered = isAutoWater,
+                            frozen = false, growthDays = gd,
+                            watered = if (inGh) false else isAutoWater,
                             readyToHarvest = gd >= tile.maxGrowthDays,
                         )
                     } else {
-                        tile.copy(
-                            frozen = false,
-                            watered = isAutoWater,
-                        )
+                        tile.copy(frozen = false, watered = if (inGh) false else isAutoWater)
                     }
                 } else {
-                    // Heatwave dries unplanted tilled plots completely
                     tile.copy(
                         frozen = false,
-                        watered = if (isHeatwave) false else isAutoWater && tile.tilled,
+                        watered = if (isHeatwave || inGh) false else isAutoWater && tile.tilled,
                     )
                 }
             }
         }.toMutableMap()
 
-        // 2. Check 3x3 Giant Crop Merging (Cauliflower, Watermelon, Pumpkin)
         var extraBanner: String? = null
-        if (!isWinter) {
-            val giantMerged = tryMergeGiantCrops(nextTiles, rng)
-            if (giantMerged > 0) {
-                extraBanner = "A 3x3 plot merged into a Giant Crop!"
-            }
+        if (!isWinter || greenhouseRestored) {
+            val giantMerged = tryMergeGiantCrops(nextTiles, rng, allowOutdoor = !isWinter)
+            if (giantMerged > 0) extraBanner = "A 3x3 plot merged into a Giant Crop!"
         }
 
-        // 3. Fruit Trees (28 days to grow, daily fruit in season)
         val nextTrees = trees.map { tree ->
             val species = CropCatalog.treeBySapling(tree.saplingId)
             val newAge = tree.ageDays + 1
             val inSeason = species != null && species.season == nextTime.season
-            tree.copy(
-                ageDays = newAge,
-                fruitReady = newAge >= 28 && inSeason,
-            )
+            tree.copy(ageDays = newAge, fruitReady = newAge >= 28 && inSeason)
         }
 
-        // 4. World Nodes respawn + Thunderstorm Lightning Rod / Strike + Seasonal Foraging
         var workingNodes = nodes.map { n ->
             if (!n.isActive && nextTime.day >= n.respawnDay &&
                 n.kind !in setOf(NodeKind.WILD_FLOWER, NodeKind.MEDICINAL_HERB, NodeKind.EDIBLE_MUSHROOM, NodeKind.TOXIC_MUSHROOM)
             ) {
                 n.copy(hp = n.maxHp)
+            } else if (n.kind in setOf(NodeKind.OAK_TREE, NodeKind.PINE_TREE) && n.scale < 0.9f) {
+                val grownScale = (n.scale + 0.12f).coerceAtMost(1.0f)
+                val grownHp = if (grownScale >= 0.9f) 4 else n.hp
+                n.copy(scale = grownScale, hp = grownHp)
             } else n
         }.toMutableList()
 
@@ -130,7 +112,9 @@ class FarmSeasonManager {
                 workingNodes[rodIdx] = workingNodes[rodIdx].copy(batteryReady = true)
                 extraBanner = extraBanner ?: "Lightning Rod captured storm bolt -> Battery Pack!"
             } else {
-                val plantedKeys = nextTiles.entries.filter { it.value.seedId != null && !it.value.isGiant }.map { it.key }
+                val plantedKeys = nextTiles.entries.filter {
+                    it.value.seedId != null && !it.value.isGiant && !HomesteadWorld.isGreenhouseCell(it.value.gx, it.value.gz)
+                }.map { it.key }
                 if (plantedKeys.isNotEmpty() && rng.nextFloat() < 0.35f) {
                     val struckKey = plantedKeys[rng.nextInt(plantedKeys.size)]
                     nextTiles[struckKey]?.let { struck ->
@@ -144,39 +128,29 @@ class FarmSeasonManager {
         workingNodes = refreshSeasonalForaging(workingNodes, nextTime.season)
         val invMgr = InventoryManager()
         val (nextJobs, machineBanner) = MachineManager(invMgr).applySprinklersAndScarecrows(
-            tiles = nextTiles,
-            nodes = workingNodes,
-            machineJobs = machineJobs,
-            nextSeason = nextTime.season,
-            nextWeather = nextTime.weather,
-            nowTotalGameMinutes = nextTime.totalGameMinutes,
-            rng = rng,
+            tiles = nextTiles, nodes = workingNodes, machineJobs = machineJobs,
+            nextSeason = nextTime.season, nextWeather = nextTime.weather,
+            nowTotalGameMinutes = nextTime.totalGameMinutes, rng = rng,
+            greenhouseRestored = greenhouseRestored,
         )
         val (nextAnimals, nextHay, animalBanner) = LivestockManager(invMgr).processOvernight(
-            animals = animals,
-            siloHay = siloHay,
-            nextSeason = nextTime.season,
-            nextWeather = nextTime.weather,
+            animals = animals, siloHay = siloHay, nextSeason = nextTime.season, nextWeather = nextTime.weather,
         )
         val finalBanner = listOfNotNull(extraBanner, machineBanner, animalBanner).joinToString(" • ").ifBlank { null }
 
         return OvernightFarmResult(
-            farmTiles = nextTiles,
-            fruitTrees = nextTrees,
-            worldNodes = workingNodes,
-            machineJobs = nextJobs,
-            animals = nextAnimals,
-            siloHay = nextHay,
-            riverIceBroken = false,
-            snowCoverAmount = snowCover,
-            extraBanner = finalBanner,
+            farmTiles = nextTiles, fruitTrees = nextTrees, worldNodes = workingNodes,
+            machineJobs = nextJobs, animals = nextAnimals, siloHay = nextHay,
+            riverIceBroken = false, snowCoverAmount = snowCover, extraBanner = finalBanner,
         )
     }
 
-    private fun tryMergeGiantCrops(tiles: MutableMap<String, FarmTileState>, rng: Random): Int {
+    private fun tryMergeGiantCrops(tiles: MutableMap<String, FarmTileState>, rng: Random, allowOutdoor: Boolean): Int {
         var merges = 0
-        for (cx in (HomesteadWorld.GRID_MIN_X + 1)..(HomesteadWorld.GRID_MAX_X - 1)) {
-            for (cz in (HomesteadWorld.GRID_MIN_Z + 1)..(HomesteadWorld.GRID_MAX_Z - 1)) {
+        for (cx in -10..3) {
+            for (cz in -1..4) {
+                val inGh = HomesteadWorld.isGreenhouseCell(cx, cz)
+                if (!allowOutdoor && !inGh) continue
                 val center = tiles["${cx}_$cz"] ?: continue
                 val sid = center.seedId ?: continue
                 val species = CropCatalog.cropBySeed(sid) ?: continue
@@ -191,11 +165,8 @@ class FarmSeasonManager {
                     for ((x, z) in coords) {
                         val k = "${x}_$z"
                         val t = tiles[k] ?: continue
-                        tiles[k] = if (x == cx && z == cz) {
-                            t.copy(isGiant = true, readyToHarvest = true)
-                        } else {
-                            t.copy(seedId = null, growthDays = 0, readyToHarvest = false, isGiant = false)
-                        }
+                        tiles[k] = if (x == cx && z == cz) t.copy(isGiant = true, readyToHarvest = true)
+                        else t.copy(seedId = null, growthDays = 0, readyToHarvest = false, isGiant = false)
                     }
                     merges++
                 }

@@ -39,7 +39,7 @@ class InventoryManager {
 
     fun sellPricePerUnit(slot: InventorySlot, def: ItemDef): Int {
         if (def.basePrice <= 0) return 0
-        return if (def.category == ItemCategory.CROP) {
+        return if (def.category == ItemCategory.CROP || def.category == ItemCategory.FISH) {
             (def.basePrice * slot.quality.priceMultiplier).toInt().coerceAtLeast(1)
         } else def.basePrice
     }
@@ -52,7 +52,7 @@ class InventoryManager {
     ): Pair<List<InventorySlot>, Boolean> {
         if (qty <= 0) return slots to true
         val def = ItemDatabase.get(itemId) ?: return slots to false
-        val effectiveQuality = if (def.category == ItemCategory.CROP) quality else CropQuality.NORMAL
+        val effectiveQuality = if (def.category == ItemCategory.CROP || def.category == ItemCategory.FISH) quality else CropQuality.NORMAL
         val mutable = slots.toMutableList()
         var remaining = qty
 
@@ -91,6 +91,23 @@ class InventoryManager {
         if (countItem(slots, itemId) < qty) return slots to false
         val mutable = slots.toMutableList()
         var remaining = qty
+
+        if (itemId == ItemDatabase.ANY_FISH_INGREDIENT_KEY) {
+            val fishIndices = mutable.indices.filter { idx ->
+                val id = mutable[idx].itemId ?: return@filter false
+                ItemDatabase.get(id)?.category == ItemCategory.FISH
+            }.sortedBy { ItemDatabase.get(mutable[it].itemId ?: "")?.basePrice ?: 9999 }
+            for (idx in fishIndices) {
+                val slot = mutable[idx]
+                val take = minOf(remaining, slot.quantity)
+                val left = slot.quantity - take
+                mutable[idx] = if (left <= 0) InventorySlot(slotIndex = slot.slotIndex) else slot.copy(quantity = left)
+                remaining -= take
+                if (remaining == 0) break
+            }
+            return mutable to true
+        }
+
         for (i in mutable.indices) {
             val slot = mutable[i]
             if (slot.itemId == itemId) {
@@ -124,8 +141,43 @@ class InventoryManager {
         return mutable
     }
 
-    fun countItem(slots: List<InventorySlot>, itemId: String): Int =
-        slots.filter { it.itemId == itemId }.sumOf { it.quantity }
+    fun splitSlot(slots: List<InventorySlot>, slotIndex: Int): Pair<List<InventorySlot>, Boolean> {
+        val slot = slots.getOrNull(slotIndex) ?: return slots to false
+        if (slot.itemId == null || slot.quantity < 2) return slots to false
+        val emptyIdx = slots.indexOfFirst { it.itemId == null }
+        if (emptyIdx < 0) return slots to false
+        val moveQty = slot.quantity / 2
+        val stayQty = slot.quantity - moveQty
+        val mutable = slots.toMutableList()
+        mutable[slotIndex] = slot.copy(quantity = stayQty)
+        mutable[emptyIdx] = slot.copy(slotIndex = emptyIdx, quantity = moveQty)
+        return mutable to true
+    }
+
+    fun transferSlot(
+        source: List<InventorySlot>,
+        dest: List<InventorySlot>,
+        sourceIndex: Int,
+        qty: Int = -1,
+    ): Triple<List<InventorySlot>, List<InventorySlot>, Boolean> {
+        val slot = source.getOrNull(sourceIndex) ?: return Triple(source, dest, false)
+        val itemId = slot.itemId ?: return Triple(source, dest, false)
+        val moveQty = if (qty <= 0) slot.quantity else minOf(qty, slot.quantity)
+        val (nextDest, added) = addItem(dest, itemId, moveQty, slot.quality)
+        if (!added) return Triple(source, dest, false)
+        val nextSource = removeAtSlot(source, sourceIndex, moveQty)
+        return Triple(nextSource, nextDest, true)
+    }
+
+    fun countItem(slots: List<InventorySlot>, itemId: String): Int {
+        if (itemId == ItemDatabase.ANY_FISH_INGREDIENT_KEY) {
+            return slots.sumOf { slot ->
+                val id = slot.itemId ?: return@sumOf 0
+                if (ItemDatabase.get(id)?.category == ItemCategory.FISH) slot.quantity else 0
+            }
+        }
+        return slots.filter { it.itemId == itemId }.sumOf { it.quantity }
+    }
 
     fun resizeSlots(slots: List<InventorySlot>, targetSize: Int): List<InventorySlot> {
         val current = slots.take(targetSize).toMutableList()
@@ -136,11 +188,11 @@ class InventoryManager {
     }
 
     fun dropItemsForClinicPenalty(slots: List<InventorySlot>, maxDropSlots: Int = 3): Pair<List<InventorySlot>, List<LostItemEntry>> {
-        val protectedIds = setOf("water_canteen", "insulated_flask", "oil_lantern")
+        val protectedIds = setOf("water_canteen", "insulated_flask", "oil_lantern", "coat_wool", "gloves_wool", "hat_sun")
         val candidates = slots.filter { slot ->
             val id = slot.itemId ?: return@filter false
             val def = ItemDatabase.get(id) ?: return@filter false
-            id !in protectedIds && def.category !in setOf(ItemCategory.TOOL, ItemCategory.WEAPON) && def.armorTierGranted == 0 && slot.quantity > 0
+            id !in protectedIds && def.category !in setOf(ItemCategory.TOOL, ItemCategory.WEAPON, ItemCategory.ARTIFACT) && def.armorTierGranted == 0 && slot.quantity > 0
         }.shuffled()
         val mutable = slots.toMutableList()
         val lost = mutableListOf<LostItemEntry>()

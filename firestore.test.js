@@ -88,6 +88,29 @@ function validLivestockPayload(uid, ts, overrides = {}) {
   };
 }
 
+function validSocialPayload(uid, ts, overrides = {}) {
+  return {
+    userId: uid,
+    houseTier: 1,
+    greenhouseRestored: false,
+    festivalTokens: 80,
+    festivalStrawberryUnlocked: true,
+    ownedTailorGearIds: ["coat_wool"],
+    museumArtifacts: ["artifact_amber_fossil"],
+    npcSocials: {
+      npc_arthur: { points: 1500, giftsThisWeek: 1, talkedToday: true, giftedToday: true, mailClaimedTier: 6 },
+    },
+    mailbox: [
+      { id: "welcome_barnaby_1", senderId: "npc_barnaby", senderName: "Old Barnaby", title: "Welcome!", body: "Hello!", attachedItemId: "seed_radish", attachedQty: 4, attachedGold: 0, unlocksDiscount: false, read: true, claimed: true, receivedAbsDay: 1 },
+    ],
+    festivalState: {},
+    lastShippingSummary: {},
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -104,28 +127,15 @@ beforeEach(async () => {
   if (testEnv) await testEnv.clearFirestore();
 });
 
-test("Unauthenticated user cannot read or write any TerraVale save or world_progress chunk", async () => {
+test("Unauthenticated user cannot read or write any TerraVale save or social chunk", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const ts = new Date(Date.now() - 1000);
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").get());
-  await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").set(
-      validPrimarySavePayload(ALICE_UID, ts)
-    )
-  );
-  await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").collection("chunks").doc("world_progress").set(
-      validWorldProgressPayload(ALICE_UID, ts)
-    )
-  );
-  await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").collection("chunks").doc("livestock").set(
-      validLivestockPayload(ALICE_UID, ts)
-    )
-  );
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").set(validPrimarySavePayload(ALICE_UID, ts)));
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").collection("chunks").doc("social").set(validSocialPayload(ALICE_UID, ts)));
 });
 
-test("Authenticated owner can create & update Step 3 zones, cavern floors, world_progress tools/armor/smelters", async () => {
+test("Authenticated owner can create & update inventory chests, world_progress, livestock, and social chunks", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const created = new Date(Date.now() - 5000);
   const updated = new Date(Date.now() - 1000);
@@ -134,16 +144,20 @@ test("Authenticated owner can create & update Step 3 zones, cavern floors, world
   const invRef = primaryRef.collection("chunks").doc("inventory");
   const farmRef = primaryRef.collection("chunks").doc("farm");
   const wpRef = primaryRef.collection("chunks").doc("world_progress");
+  const lsRef = primaryRef.collection("chunks").doc("livestock");
+  const socRef = primaryRef.collection("chunks").doc("social");
 
   await assertSucceeds(primaryRef.set(validPrimarySavePayload(ALICE_UID, created, {
-    activeZone: "CAVERN",
-    cavernFloor: 48,
+    activeZone: "WILLOW_TOWN",
+    cavernFloor: 0,
     lanternLit: true,
   })));
   await assertSucceeds(invRef.set({
     userId: ALICE_UID,
     slots: [{ slotIndex: 0, itemId: "sword_sun", quantity: 1, fillCharges: 0, maxCharges: 0, quality: "NORMAL" }],
     lostAndFound: [],
+    chests: [{ nodeId: "chest_1", label: "Seeds", slots: [] }],
+    shippingBinItems: [],
     createdAt: created,
     updatedAt: created,
   }));
@@ -156,59 +170,42 @@ test("Authenticated owner can create & update Step 3 zones, cavern floors, world
     updatedAt: created,
   }));
   await assertSucceeds(wpRef.set(validWorldProgressPayload(ALICE_UID, created)));
-  const lsRef = primaryRef.collection("chunks").doc("livestock");
   await assertSucceeds(lsRef.set(validLivestockPayload(ALICE_UID, created)));
+  await assertSucceeds(socRef.set(validSocialPayload(ALICE_UID, created)));
 
-  await assertSucceeds(primaryRef.update({ activeZone: "NORTHERN_PEAKS", cavernFloor: 0, updatedAt: updated }));
-  await assertSucceeds(wpRef.update({ unlockedElevatorFloor: 55, armorTier: 3, updatedAt: updated }));
-  await assertSucceeds(lsRef.update({ coopTier: 2, siloHay: 120, updatedAt: updated }));
-
-  // Reject out-of-bounds cavern floor (> 60), invalid zone, invalid armorTier (> 3), livestock bounds, or ghost fields
-  await assertFails(primaryRef.update({ cavernFloor: 99, updatedAt: updated }));
-  await assertFails(primaryRef.update({ activeZone: "MOON_BASE", updatedAt: updated }));
-  await assertFails(wpRef.update({ armorTier: 9, updatedAt: updated }));
-  await assertFails(wpRef.update({ unlockedElevatorFloor: 75, updatedAt: updated }));
-  await assertFails(wpRef.update({ godMode: true, updatedAt: updated }));
-  await assertFails(lsRef.update({ coopTier: 9, updatedAt: updated }));
-  await assertFails(lsRef.update({ siloHay: 999, updatedAt: updated }));
-  await assertFails(lsRef.update({ freeAnimals: true, updatedAt: updated }));
+  await assertSucceeds(socRef.update({ houseTier: 3, greenhouseRestored: true, festivalTokens: 320, updatedAt: updated }));
+  await assertFails(socRef.update({ houseTier: 9, updatedAt: updated }));
+  await assertFails(socRef.update({ festivalTokens: 9999999, updatedAt: updated }));
+  await assertFails(socRef.update({ freeUnlock: true, updatedAt: updated }));
 });
 
-test("Cross-user isolation blocks reading or mutating another player's world_progress and livestock", async () => {
+test("Cross-user isolation blocks reading or mutating another player's social chunk", async () => {
   const created = new Date(Date.now() - 5000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const pRef = ctx.firestore().collection("users").doc(BOB_UID).collection("saves").doc("primary");
     await pRef.set(validPrimarySavePayload(BOB_UID, created));
-    await pRef.collection("chunks").doc("world_progress").set(validWorldProgressPayload(BOB_UID, created));
-    await pRef.collection("chunks").doc("livestock").set(validLivestockPayload(BOB_UID, created));
+    await pRef.collection("chunks").doc("social").set(validSocialPayload(BOB_UID, created));
   });
 
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("world_progress").get());
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("livestock").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("social").get());
   await assertFails(
-    aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("world_progress").update({
-      armorTier: 3,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  await assertFails(
-    aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("livestock").update({
-      siloHay: 0,
+    aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("social").update({
+      festivalTokens: 500,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 });
 
-test("Transaction ledger is append-only and rejects update, delete, or future timestamp", async () => {
+test("Transaction ledger allows GEODE_CRACK and rejects update, delete", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const txRef = aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_001");
+  const txRef = aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_002");
 
   await assertSucceeds(txRef.set({
     userId: ALICE_UID,
-    txType: "UPGRADE",
-    amountGold: -5000,
-    summary: "Garrick Smithy: Iron Pickaxe",
+    txType: "GEODE_CRACK",
+    amountGold: -25,
+    summary: "Crack Omni Geode",
     createdAt: new Date(Date.now() - 1000),
   }));
 

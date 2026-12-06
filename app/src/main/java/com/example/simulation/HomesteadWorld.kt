@@ -27,6 +27,12 @@ object HomesteadWorld {
     const val FARMHOUSE_DOOR_X = -9.5f
     const val FARMHOUSE_DOOR_Z = -8.4f
 
+    const val MAILBOX_X = -5.4f
+    const val MAILBOX_Z = -8.6f
+
+    const val GREENHOUSE_CENTER_X = -10.2f
+    const val GREENHOUSE_CENTER_Z = 4.8f
+
     const val SHIPPING_BIN_X = -4.2f
     const val SHIPPING_BIN_Z = -10.2f
 
@@ -39,16 +45,20 @@ object HomesteadWorld {
     const val RIVER_CENTER_X = 18.5f
     const val RIVER_HALF_WIDTH = 2.6f
 
-    const val PUDDLE_X = -15.0f
-    const val PUDDLE_Z = 5.5f
+    const val PUDDLE_X = -17.5f
+    const val PUDDLE_Z = 7.0f
 
     const val WORLD_HALF_EXTENT = 29.0f
 
     fun terrainHeightAt(x: Float, z: Float, zone: ZoneId = ZoneId.HOMESTEAD): Float =
         ZoneWorldBuilder.terrainHeightAt(zone, x, z)
 
-    fun isFarmCellValid(gx: Int, gz: Int): Boolean =
-        gx in GRID_MIN_X..GRID_MAX_X && gz in GRID_MIN_Z..GRID_MAX_Z
+    fun isGreenhouseCell(gx: Int, gz: Int): Boolean =
+        gx in -11..-7 && gz in 2..5
+
+    fun isFarmCellValid(gx: Int, gz: Int, greenhouseRestored: Boolean = false): Boolean =
+        (gx in GRID_MIN_X..GRID_MAX_X && gz in GRID_MIN_Z..GRID_MAX_Z) ||
+            (greenhouseRestored && isGreenhouseCell(gx, gz))
 
     fun worldToGrid(x: Float, z: Float): Pair<Int, Int> =
         floor(x / CELL_SIZE_METERS).toInt() to floor(z / CELL_SIZE_METERS).toInt()
@@ -71,16 +81,16 @@ object HomesteadWorld {
         WorldNode("home_gate_town", NodeKind.PORTAL_GATE, -26.0f, 0f, 999, 999, portalTarget = "WILLOW_TOWN"),
         WorldNode("home_gate_woods", NodeKind.PORTAL_GATE, 0f, 25.5f, 999, 999, portalTarget = "MISTY_WOODS"),
         WorldNode("oak_1", NodeKind.OAK_TREE, -16.5f, -6.0f, 4, 4, 1.05f),
-        WorldNode("oak_2", NodeKind.OAK_TREE, -19.0f, 2.0f, 4, 4, 0.92f),
+        WorldNode("oak_2", NodeKind.OAK_TREE, -19.5f, 2.0f, 4, 4, 0.92f),
         WorldNode("pine_1", NodeKind.PINE_TREE, -14.0f, 12.5f, 4, 4, 1.10f),
         WorldNode("pine_2", NodeKind.PINE_TREE, 9.5f, 13.0f, 4, 4, 0.98f),
         WorldNode("oak_3", NodeKind.OAK_TREE, 12.0f, 3.0f, 4, 4, 1.0f),
         WorldNode("pine_3", NodeKind.PINE_TREE, -3.5f, 15.0f, 4, 4, 1.15f),
         WorldNode("stone_1", NodeKind.STONE_BOULDER, 8.5f, -2.5f, 3, 3, 1.0f),
-        WorldNode("stone_2", NodeKind.STONE_BOULDER, -11.5f, 9.0f, 3, 3, 0.9f),
+        WorldNode("stone_2", NodeKind.STONE_BOULDER, -15.5f, 9.8f, 3, 3, 0.9f),
         WorldNode("copper_1", NodeKind.COPPER_NODE, 11.8f, 9.2f, 4, 4, 1.0f),
         WorldNode("copper_2", NodeKind.COPPER_NODE, -17.5f, 14.0f, 4, 4, 1.0f),
-        WorldNode("berry_1", NodeKind.WILD_BERRY_BUSH, -10.5f, 2.5f, 1, 1, 1.0f),
+        WorldNode("berry_1", NodeKind.WILD_BERRY_BUSH, -16.2f, 2.2f, 1, 1, 1.0f),
         WorldNode("berry_2", NodeKind.WILD_BERRY_BUSH, 8.8f, 5.8f, 1, 1, 1.0f),
         WorldNode("berry_3", NodeKind.WILD_BERRY_BUSH, 2.5f, 12.8f, 1, 1, 1.0f),
         WorldNode("campfire_home", NodeKind.CAMPFIRE, -2.5f, -5.8f, 999, 999, 1.0f),
@@ -98,8 +108,9 @@ object HomesteadWorld {
         fruitTrees: List<FruitTreeState> = emptyList(),
         zone: ZoneId = ZoneId.HOMESTEAD,
         radius: Float = 0.38f,
+        greenhouseRestored: Boolean = false,
     ): Pair<Float, Float> =
-        ZoneWorldBuilder.resolveCollision(zone, targetX, targetZ, nodes, farmTiles, fruitTrees, radius)
+        ZoneWorldBuilder.resolveCollision(zone, targetX, targetZ, nodes, farmTiles, fruitTrees, radius, greenhouseRestored)
 
     fun targetCellInFront(px: Float, pz: Float, yawDeg: Float): Pair<Int, Int> {
         val rad = Math.toRadians(yawDeg.toDouble())

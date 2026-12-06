@@ -1,7 +1,6 @@
 package com.example.simulation
 
 import com.example.domain.ActiveSmelter
-import com.example.domain.AudioCue
 import com.example.domain.ExplorationCatalog
 import com.example.domain.GameStateSnapshot
 import com.example.domain.HudModal
@@ -12,8 +11,8 @@ import com.example.domain.ToolUpgradeJob
 import com.example.domain.ZoneId
 
 /**
- * Coordinates Step 3 zone transitions, 60-floor cavern generation/elevator,
- * Garrick's Smithy 2-day upgrades, Furnace smelting, and real-time combat ticks.
+ * Coordinates zone transitions, 60-floor cavern generation/elevator,
+ * Garrick's Smithy 2-day upgrades (09:00-16:00), Furnace smelting, and real-time combat ticks.
  */
 class CombatZoneCoordinator(
     private val inventoryManager: InventoryManager,
@@ -27,44 +26,38 @@ class CombatZoneCoordinator(
             val nextUnlocked = maxOf(snap.unlockedElevatorFloor, (f / 5) * 5)
             val (sx, sz) = ZoneWorldBuilder.spawnPointFor(ZoneId.CAVERN, snap.activeZone)
             return snap.copy(
-                activeZone = ZoneId.CAVERN,
-                cavernFloor = f,
-                unlockedElevatorFloor = nextUnlocked,
-                playerX = sx,
-                playerZ = sz,
-                cavernNodes = layout.nodes,
-                activeMonsters = layout.monsters,
-                activeArrows = emptyList(),
-                lockOnTargetId = null,
-                activeModal = HudModal.NONE,
+                activeZone = ZoneId.CAVERN, cavernFloor = f, unlockedElevatorFloor = nextUnlocked,
+                playerX = sx, playerZ = sz, cavernNodes = layout.nodes, activeMonsters = layout.monsters,
+                activeArrows = emptyList(), lockOnTargetId = null, activeModal = HudModal.NONE,
                 statusBanner = "Entered Cavern Floor $f",
             )
         }
         val (sx, sz) = ZoneWorldBuilder.spawnPointFor(targetZone, snap.activeZone)
         val ensuredNodes = if (targetZone == ZoneId.HOMESTEAD) snap.worldNodes
-        else snap.explorationNodes[targetZone] ?: ZoneWorldBuilder.defaultExplorationNodes()[targetZone].orEmpty()
+        else {
+            val existing = snap.explorationNodes[targetZone] ?: ZoneWorldBuilder.defaultExplorationNodes()[targetZone].orEmpty()
+            if (targetZone == ZoneId.WILLOW_TOWN && existing.none { it.kind == com.example.domain.NodeKind.FESTIVAL_TOTEM }) {
+                existing + com.example.domain.WorldNode(
+                    "town_festival_totem", com.example.domain.NodeKind.FESTIVAL_TOTEM,
+                    ZoneWorldBuilder.TOWN_FESTIVAL_TOTEM_X, ZoneWorldBuilder.TOWN_FESTIVAL_TOTEM_Z, 999, 999,
+                )
+            } else existing
+        }
 
         val updatedMap = if (targetZone == ZoneId.HOMESTEAD) snap.explorationNodes
         else snap.explorationNodes + (targetZone to ensuredNodes)
 
         val wildlife = fishingAndHuntManager.spawnWildlifeForZone(targetZone, snap.time.totalAbsoluteDay)
         return snap.copy(
-            activeZone = targetZone,
-            cavernFloor = 0,
-            playerX = sx,
-            playerZ = sz,
-            explorationNodes = updatedMap,
-            cavernNodes = emptyList(),
-            activeMonsters = emptyList(),
-            wildlife = wildlife,
-            activeArrows = emptyList(),
-            lockOnTargetId = null,
-            activeModal = HudModal.NONE,
+            activeZone = targetZone, cavernFloor = 0, playerX = sx, playerZ = sz,
+            explorationNodes = updatedMap, cavernNodes = emptyList(), activeMonsters = emptyList(),
+            wildlife = wildlife, activeArrows = emptyList(), lockOnTargetId = null, activeModal = HudModal.NONE,
             statusBanner = "Arrived at ${targetZone.displayName}",
         )
     }
 
     fun startToolUpgrade(snap: GameStateSnapshot, tool: ToolType): Pair<GameStateSnapshot, Int>? {
+        if (snap.activeZone == ZoneId.WILLOW_TOWN && !ShopCoordinator.isGarrickOpen(snap.time)) return null
         if (snap.pendingToolUpgrade != null) return null
         val curTier = snap.toolTiers[tool] ?: return null
         val nextTier = curTier.nextTier() ?: return null
@@ -95,16 +88,12 @@ class CombatZoneCoordinator(
         var slots = inventoryManager.removeItem(snap.slots, recipe.oreItemId, recipe.oreQty).first
         slots = inventoryManager.removeItem(slots, "coal", recipe.coalQty).first
         val smelter = ActiveSmelter(
-            nodeId = furnaceId,
-            recipeId = recipe.id,
-            outputItemId = recipe.barItemId,
-            startTotalGameMinutes = snap.time.totalGameMinutes,
-            durationGameMinutes = recipe.durationGameHours * 60f,
+            nodeId = furnaceId, recipeId = recipe.id, outputItemId = recipe.barItemId,
+            startTotalGameMinutes = snap.time.totalGameMinutes, durationGameMinutes = recipe.durationGameHours * 60f,
         )
         val outName = ItemDatabase.get(recipe.barItemId)?.name ?: recipe.barItemId
         return snap.copy(
-            slots = slots,
-            activeSmelters = snap.activeSmelters + smelter,
+            slots = slots, activeSmelters = snap.activeSmelters + smelter,
             statusBanner = "Smelting $outName (${recipe.durationGameHours.toInt()}h)…",
         )
     }
@@ -116,8 +105,7 @@ class CombatZoneCoordinator(
         if (!added) return snap.copy(statusBanner = "Backpack full!") to ""
         val outName = ItemDatabase.get(smelter.outputItemId)?.name ?: smelter.outputItemId
         return snap.copy(
-            slots = nextSlots,
-            activeSmelters = snap.activeSmelters.filterNot { it.nodeId == nodeId },
+            slots = nextSlots, activeSmelters = snap.activeSmelters.filterNot { it.nodeId == nodeId },
             statusBanner = "Collected $outName!",
         ) to outName
     }
@@ -128,31 +116,19 @@ class CombatZoneCoordinator(
             ZoneId.MISTY_WOODS, ZoneId.NORTHERN_PEAKS -> {
                 val hunt = fishingAndHuntManager.tickWildlifeAndArrows(snap, dtSec)
                 CavernManager.CombatTickResult(
-                    monsters = emptyList(),
-                    arrows = hunt.arrows,
-                    cavernNodes = snap.cavernNodes,
-                    slots = hunt.slots,
-                    playerDamageTaken = hunt.playerDamageTaken,
-                    popups = hunt.popups,
-                    hitCue = hunt.hitCue,
-                    wildlife = hunt.wildlife,
+                    monsters = emptyList(), arrows = hunt.arrows, cavernNodes = snap.cavernNodes,
+                    slots = hunt.slots, playerDamageTaken = hunt.playerDamageTaken,
+                    popups = hunt.popups, hitCue = hunt.hitCue, wildlife = hunt.wildlife,
                 )
             }
             else -> CavernManager.CombatTickResult(
-                monsters = snap.activeMonsters,
-                arrows = emptyList(),
-                cavernNodes = snap.cavernNodes,
-                slots = snap.slots,
-                playerDamageTaken = 0f,
-                popups = emptyList(),
-                hitCue = null,
-                wildlife = snap.wildlife,
+                monsters = snap.activeMonsters, arrows = emptyList(), cavernNodes = snap.cavernNodes,
+                slots = snap.slots, playerDamageTaken = 0f, popups = emptyList(), hitCue = null, wildlife = snap.wildlife,
             )
         }
     }
 
-    fun toggleLockOn(snap: GameStateSnapshot): GameStateSnapshot =
-        cavernManager.cycleLockOn(snap)
+    fun toggleLockOn(snap: GameStateSnapshot): GameStateSnapshot = cavernManager.cycleLockOn(snap)
 
     data class UpgradeResolveResult(
         val toolTiers: Map<ToolType, ToolTier>,

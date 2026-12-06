@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,9 +20,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,43 +32,69 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.domain.GameSettings
 import com.example.domain.GameStateSnapshot
-import com.example.domain.GraphicsQuality
 import com.example.domain.ItemCategory
 import com.example.domain.ItemDatabase
 import com.example.domain.LostItemEntry
 import com.example.domain.Season
-import com.example.domain.TargetFpsMode
+import com.example.domain.ZoneId
+import com.example.simulation.ShopCoordinator
 import com.example.ui.theme.CoralCrimson
+import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.HarvestGold
 import com.example.ui.theme.OutlineEarth
 import com.example.ui.theme.ParchmentLight
 import com.example.ui.theme.ParchmentMuted
 import com.example.ui.theme.WarmWoodCard
 import com.example.ui.theme.WarmWoodSurface
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 internal fun MarketModal(
     snapshot: GameStateSnapshot,
     onDismiss: () -> Unit,
-    onBuyItem: (String) -> Unit,
-    onSellSlot: (Int) -> Unit,
+    onBuyItem: (String, Int) -> Unit,
+    onSellSlot: (Int, Int) -> Unit,
     onUpgradePack: () -> Unit,
     onRecoverLost: (LostItemEntry) -> Unit,
 ) {
     var seasonFilter by remember(snapshot.time.season) {
         mutableStateOf<Season?>(snapshot.time.season)
     }
+    val inTown = snapshot.activeZone == ZoneId.WILLOW_TOWN
+    val isWednesday = ShopCoordinator.isWednesday(snapshot.time)
+    val isOpen = !inTown || ShopCoordinator.isArthurOpen(snapshot.time)
+    val hasDiscount = snapshot.hasGeneralShopDiscount
 
     LandscapeModalShell(
         title = stringResource(R.string.market_title),
-        subtitle = "Gold: ${snapshot.gold} G • ${snapshot.time.season.displayName} • Pack Tier ${snapshot.backpackTier + 1}/3",
+        subtitle = buildString {
+            append("Gold: ${snapshot.gold} G • ${snapshot.time.season.displayName} • Hours 09:00–17:00 (Wed Closed)")
+            if (hasDiscount) append(" • 10% Neighbor Discount!")
+        },
         onDismiss = onDismiss,
     ) {
         Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LazyColumn(modifier = Modifier.weight(1.25f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(modifier = Modifier.weight(1.3f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!isOpen) {
+                    item {
+                        Surface(
+                            color = CoralCrimson.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().border(1.dp, CoralCrimson, RoundedCornerShape(10.dp)),
+                        ) {
+                            Text(
+                                text = if (isWednesday) "Arthur's General Store is CLOSED on Wednesdays!"
+                                else "Arthur's General Store is closed (Open 09:00 AM – 05:00 PM).",
+                                color = CoralCrimson,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                }
                 item {
                     val upgradeCost = when (snapshot.backpackTier) {
                         0 -> 2000
@@ -118,11 +143,7 @@ internal fun MarketModal(
                             label = { Text("All") },
                             modifier = Modifier.height(48.dp),
                         )
-                        listOf(
-                            com.example.domain.Season.SPRING,
-                            com.example.domain.Season.SUMMER,
-                            com.example.domain.Season.AUTUMN,
-                        ).forEach { s ->
+                        listOf(Season.SPRING, Season.SUMMER, Season.AUTUMN).forEach { s ->
                             FilterChip(
                                 selected = seasonFilter == s,
                                 onClick = { seasonFilter = s },
@@ -132,7 +153,8 @@ internal fun MarketModal(
                         }
                     }
                 }
-                items(ItemDatabase.marketItems(seasonFilter), key = { it.id }) { item ->
+                items(ItemDatabase.marketItems(seasonFilter, snapshot.festivalStrawberryUnlocked), key = { it.id }) { item ->
+                    val unitCost = ShopCoordinator.effectiveBuyPrice(item.basePrice, hasDiscount)
                     Surface(
                         color = WarmWoodSurface,
                         shape = RoundedCornerShape(10.dp),
@@ -143,16 +165,29 @@ internal fun MarketModal(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            ItemIconCanvas(def = item, modifier = Modifier.size(34.dp))
+                            Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.name, style = MaterialTheme.typography.titleMedium, color = ParchmentLight)
                                 Text(item.description, style = MaterialTheme.typography.bodyMedium, color = ParchmentMuted)
                             }
-                            Button(
-                                onClick = { onBuyItem(item.id) },
-                                enabled = snapshot.gold >= item.basePrice,
-                                modifier = Modifier.height(48.dp),
-                            ) {
-                                Text("Buy ${item.basePrice}G")
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Button(
+                                    onClick = { onBuyItem(item.id, 1) },
+                                    enabled = isOpen && snapshot.gold >= unitCost,
+                                    modifier = Modifier.height(48.dp),
+                                ) {
+                                    Text("${unitCost}G")
+                                }
+                                if (item.stackMax >= 5) {
+                                    OutlinedButton(
+                                        onClick = { onBuyItem(item.id, 5) },
+                                        enabled = isOpen && snapshot.gold >= unitCost * 5,
+                                        modifier = Modifier.height(48.dp),
+                                    ) {
+                                        Text("x5", color = if (hasDiscount) EmeraldBright else HarvestGold)
+                                    }
+                                }
                             }
                         }
                     }
@@ -162,7 +197,7 @@ internal fun MarketModal(
             LazyColumn(modifier = Modifier.weight(0.9f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (snapshot.lostAndFound.isNotEmpty()) {
                     item {
-                        Text("Hunter's Lost & Found", style = MaterialTheme.typography.titleMedium, color = CoralCrimson)
+                        Text("Clinic Lost & Found", style = MaterialTheme.typography.titleMedium, color = CoralCrimson)
                     }
                     items(snapshot.lostAndFound) { entry ->
                         val def = ItemDatabase.get(entry.itemId)
@@ -198,11 +233,11 @@ internal fun MarketModal(
                 }
                 if (sellable.isEmpty()) {
                     item {
-                        Text("Harvest crops or gather timber/stone to sell.", color = ParchmentMuted)
+                        Text("Harvest crops or catch fish to sell.", color = ParchmentMuted)
                     }
                 } else {
                     items(sellable, key = { it.first.slotIndex }) { (slot, def) ->
-                        val unitSell = if (def.category == ItemCategory.CROP) {
+                        val unitSell = if (def.category == ItemCategory.CROP || def.category == ItemCategory.FISH) {
                             (def.basePrice * slot.quality.priceMultiplier).toInt().coerceAtLeast(1)
                         } else def.basePrice
                         val badge = if (slot.quality.badgeShort.isNotEmpty()) " ${slot.quality.badgeShort}" else ""
@@ -216,12 +251,24 @@ internal fun MarketModal(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                ItemIconCanvas(def = def, modifier = Modifier.size(28.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text("${def.name}$badge (x${slot.quantity})", color = ParchmentLight, modifier = Modifier.weight(1f))
-                                OutlinedButton(
-                                    onClick = { onSellSlot(slot.slotIndex) },
-                                    modifier = Modifier.height(48.dp),
-                                ) {
-                                    Text("Sell +${unitSell}G", color = HarvestGold)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    OutlinedButton(
+                                        onClick = { onSellSlot(slot.slotIndex, 1) },
+                                        modifier = Modifier.height(48.dp),
+                                    ) {
+                                        Text("+${unitSell}G", color = HarvestGold)
+                                    }
+                                    if (slot.quantity > 1) {
+                                        OutlinedButton(
+                                            onClick = { onSellSlot(slot.slotIndex, slot.quantity) },
+                                            modifier = Modifier.height(48.dp),
+                                        ) {
+                                            Text("All", color = EmeraldBright)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -236,85 +283,150 @@ internal fun MarketModal(
 internal fun SettingsModal(
     snapshot: GameStateSnapshot,
     settings: GameSettings,
+    fpsFlow: StateFlow<Int>,
     onDismiss: () -> Unit,
     onUpdateSettings: ((GameSettings) -> GameSettings) -> Unit,
     onSyncCloud: () -> Unit,
+    onExitToTitle: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val fps by fpsFlow.collectAsStateWithLifecycle()
+    val storagePrefix = if (snapshot.isGuestMode) "Device Save" else "Cloud"
     LandscapeModalShell(
         title = stringResource(R.string.settings_title),
-        subtitle = "Render FPS: ${snapshot.currentFps} • Cloud: ${snapshot.lastCloudSyncLabel}",
+        subtitle = "Render FPS: $fps • $storagePrefix: ${snapshot.lastCloudSyncLabel}",
         onDismiss = onDismiss,
     ) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Text(stringResource(R.string.settings_graphics), style = MaterialTheme.typography.titleMedium, color = HarvestGold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GraphicsQuality.entries.forEach { q ->
-                        FilterChip(
-                            selected = settings.graphicsQuality == q,
-                            onClick = { onUpdateSettings { it.copy(graphicsQuality = q) } },
-                            label = { Text(q.displayName) },
-                            modifier = Modifier.height(48.dp).testTag("quality_${q.name.lowercase()}"),
-                        )
-                    }
-                }
-            }
-            item {
-                Text(stringResource(R.string.settings_fps), style = MaterialTheme.typography.titleMedium, color = HarvestGold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TargetFpsMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = settings.targetFpsMode == mode,
-                            onClick = { onUpdateSettings { it.copy(targetFpsMode = mode) } },
-                            label = { Text(mode.displayName) },
-                            modifier = Modifier.height(48.dp).testTag("fps_${mode.name.lowercase()}"),
-                        )
-                    }
-                }
-            }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("${stringResource(R.string.settings_audio_master)}: ${(settings.masterVolume * 100).toInt()}%", color = ParchmentLight)
-                        Slider(value = settings.masterVolume, onValueChange = { v -> onUpdateSettings { it.copy(masterVolume = v) } })
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("${stringResource(R.string.settings_audio_sfx)}: ${(settings.sfxVolume * 100).toInt()}%", color = ParchmentLight)
-                        Slider(value = settings.sfxVolume, onValueChange = { v -> onUpdateSettings { it.copy(sfxVolume = v) } })
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("${stringResource(R.string.settings_audio_music)}: ${(settings.musicVolume * 100).toInt()}%", color = ParchmentLight)
-                        Slider(value = settings.musicVolume, onValueChange = { v -> onUpdateSettings { it.copy(musicVolume = v) } })
-                    }
-                }
+                SettingsControlsColumn(
+                    settings = settings,
+                    onUpdateSettings = onUpdateSettings,
+                )
             }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.settings_haptics), color = ParchmentLight)
-                        Spacer(Modifier.width(12.dp))
-                        Switch(checked = settings.hapticsEnabled, onCheckedChange = { on -> onUpdateSettings { it.copy(hapticsEnabled = on) } })
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = onSyncCloud, modifier = Modifier.height(48.dp).testTag("sync_cloud_button")) {
-                            Text(if (snapshot.isSyncingCloud) "Syncing…" else stringResource(R.string.settings_save_now))
+                            Text(
+                                when {
+                                    snapshot.isSyncingCloud -> if (snapshot.isGuestMode) "Saving…" else "Syncing…"
+                                    snapshot.isGuestMode -> stringResource(R.string.settings_save_local)
+                                    else -> stringResource(R.string.settings_save_now)
+                                }
+                            )
                         }
                         OutlinedButton(
-                            onClick = onSignOut,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralCrimson),
-                            modifier = Modifier.height(48.dp).testTag("sign_out_button"),
+                            onClick = onExitToTitle,
+                            modifier = Modifier.height(48.dp).testTag("exit_to_title_button"),
                         ) {
-                            Text(stringResource(R.string.settings_sign_out))
+                            Text(stringResource(R.string.settings_exit_title), color = HarvestGold)
+                        }
+                        if (!snapshot.isGuestMode) {
+                            OutlinedButton(
+                                onClick = onSignOut,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralCrimson),
+                                modifier = Modifier.height(48.dp).testTag("sign_out_button"),
+                            ) {
+                                Text(stringResource(R.string.settings_sign_out))
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun TitleSettingsModal(
+    settings: GameSettings,
+    hasLocalSave: Boolean,
+    onDismiss: () -> Unit,
+    onUpdateSettings: ((GameSettings) -> GameSettings) -> Unit,
+    onDeleteLocalSave: () -> Unit,
+) {
+    var confirmReset by remember { mutableStateOf(false) }
+
+    LandscapeModalShell(
+        title = stringResource(R.string.settings_title),
+        subtitle = if (hasLocalSave) "Local Device Save Active • Graphics, FPS & Audio" else "Graphics, FPS & Audio",
+        onDismiss = onDismiss,
+    ) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                SettingsControlsColumn(
+                    settings = settings,
+                    onUpdateSettings = onUpdateSettings,
+                )
+            }
+            if (hasLocalSave) {
+                item {
+                    Surface(
+                        color = WarmWoodCard,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().border(1.dp, CoralCrimson.copy(alpha = 0.55f), RoundedCornerShape(12.dp)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Device Guest World File", style = MaterialTheme.typography.titleMedium, color = ParchmentLight)
+                                Text(
+                                    "Your Guest homestead auto-saves automatically to this device.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = ParchmentMuted,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { confirmReset = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralCrimson),
+                                modifier = Modifier.height(48.dp).testTag("reset_local_save_button"),
+                            ) {
+                                Text("Reset Save")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset Guest World?", color = CoralCrimson) },
+            text = {
+                Text(
+                    "This will delete your local device save file so your next Guest session starts fresh on Year 1 Spring Day 1.",
+                    color = ParchmentMuted,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmReset = false
+                        onDeleteLocalSave()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralCrimson),
+                    modifier = Modifier.height(48.dp).testTag("confirm_reset_local_save_button"),
+                ) {
+                    Text("Delete Save")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { confirmReset = false }, modifier = Modifier.height(48.dp)) {
+                    Text("Cancel")
+                }
+            },
+            containerColor = WarmWoodSurface,
+        )
     }
 }
 
@@ -331,11 +443,17 @@ internal fun SleepPromptDialog(
         text = {
             Text(
                 text = buildString {
-                    append("Rest until morning and sync your Homestead to Cloud Firestore?\n\n")
-                    append(if (beforeMidnight) "Before Midnight: Wake at 06:00 AM with 100% HP & Stamina + Deep Sleep (+15% work efficiency)."
-                    else "Past Midnight: Wake at 06:00 AM with 75% Stamina.")
+                    append(
+                        if (snapshot.isGuestMode) "Rest until morning and save your Homestead to this device?\n\n"
+                        else "Rest until morning and sync your Homestead to Cloud Firestore?\n\n"
+                    )
+                    val deepLabel = if (snapshot.houseNurseryUnlocked) "Nursery Rest (+25% efficiency)" else "Deep Sleep (+15% work efficiency)"
+                    append(
+                        if (beforeMidnight) "Before Midnight: Wake at 06:00 AM with 100% HP & Stamina + $deepLabel."
+                        else "Past Midnight: Wake at 06:00 AM with 75% Stamina."
+                    )
                     if (snapshot.shippingBinGoldPending > 0) {
-                        append("\nPending Shipping Bin payout: +${snapshot.shippingBinGoldPending} G")
+                        append("\nPending Shipping Bin payout: +${snapshot.shippingBinGoldPending} G (${snapshot.shippingBinItems.sumOf { it.quantity }} items)")
                     }
                 },
                 color = ParchmentMuted,

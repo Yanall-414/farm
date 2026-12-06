@@ -1,6 +1,8 @@
 package com.example.domain
 
 object ItemDatabase {
+    const val ANY_FISH_INGREDIENT_KEY = "any_fish"
+
     private val baseItems: List<ItemDef> = listOf(
         // Core Tools
         ItemDef(
@@ -35,7 +37,7 @@ object ItemDatabase {
         ItemDef(
             id = "axe_primitive",
             name = "Frontier Axe",
-            description = "Chops oak and pine trees for timber and sap.",
+            description = "Chops oak and pine trees for timber, sap, and tree seeds.",
             category = ItemCategory.TOOL,
             weightKg = 2.1f,
             basePrice = 0,
@@ -48,7 +50,7 @@ object ItemDatabase {
         ItemDef(
             id = "pickaxe_primitive",
             name = "Iron Pickaxe",
-            description = "Breaks stone, copper veins, and frozen winter river ice.",
+            description = "Breaks stone, copper veins, geodes, and frozen winter river ice.",
             category = ItemCategory.TOOL,
             weightKg = 2.4f,
             basePrice = 0,
@@ -116,7 +118,7 @@ object ItemDatabase {
         ItemDef(
             id = "fert_quality",
             name = "Quality Fertilizer",
-            description = "Rich humus blend (+35% Gold crop quality chance).",
+            description = "Fish & sap humus blend (+35% Gold crop quality chance).",
             category = ItemCategory.FERTILIZER,
             weightKg = 0.25f,
             basePrice = 150,
@@ -268,53 +270,58 @@ object ItemDatabase {
         )
     }
 
-    private val items: List<ItemDef> = baseItems + cropGeneratedItems + treeGeneratedItems + ExplorationCatalog.items + RanchAndFishCatalog.items
+    private val items: List<ItemDef> =
+        baseItems + cropGeneratedItems + treeGeneratedItems +
+            ExplorationCatalog.items + RanchAndFishCatalog.items + Step5Catalog.items
     private val byId: Map<String, ItemDef> = items.associateBy { it.id }
 
     fun get(id: String): ItemDef? = byId[id]
     fun all(): List<ItemDef> = items
-
     fun ranchShopItems(): List<ItemDef> = RanchAndFishCatalog.ranchShopIds.mapNotNull { get(it) }
 
-    fun marketItems(seasonFilter: Season? = null): List<ItemDef> {
+    fun marketItems(seasonFilter: Season? = null, festivalStrawberryUnlocked: Boolean = false): List<ItemDef> {
         val seeds = CropCatalog.crops
-            .filter { seasonFilter == null || seasonFilter in it.seasons }
+            .filter { crop ->
+                (seasonFilter == null || seasonFilter in crop.seasons) &&
+                    (crop.seedId != "seed_strawberry" || festivalStrawberryUnlocked)
+            }
             .mapNotNull { get(it.seedId) }
         val saplings = CropCatalog.fruitTrees
-            .filter { seasonFilter == null || seasonFilter in listOf(it.season) }
+            .filter { seasonFilter == null || seasonFilter == it.season }
             .mapNotNull { get(it.saplingId) }
         val supplies = listOfNotNull(
-            get("fert_basic"),
-            get("fert_quality"),
-            get("fert_speed_gro"),
-            get("trail_ration"),
-            get("clean_water_flask"),
-            get("water_canteen"),
-            get("oil_lantern"),
-            get("campfire_kit"),
-            get("camping_tent"),
-            get("medkit"),
-            get("rod_bamboo"),
-            get("fish_bait"),
-            get("hay"),
+            get("fert_basic"), get("fert_quality"), get("fert_speed_gro"),
+            get("trail_ration"), get("clean_water_flask"), get("water_canteen"),
+            get("oil_lantern"), get("campfire_kit"), get("camping_tent"),
+            get("chest"), get("medkit"), get("rod_bamboo"), get("fish_bait"), get("hay"),
         )
         return seeds + saplings + supplies
     }
 
-    val recipes: List<CraftingRecipe> = listOf(
+    private fun categorize(r: CraftingRecipe): CraftingRecipe = when {
+        r.outputItemId in setOf("roasted_roots", "veg_soup", "fresh_bread", "watermelon_juice", "pumpkin_pie", "herbal_tea", "grilled_steak", "trail_ration", "field_snack") ->
+            r.copy(category = CraftCategory.COOKING)
+        r.outputItemId in setOf("mayo_machine", "cheese_press", "preserves_jar", "keg", "loom", "oil_maker", "crystalarium") ->
+            r.copy(category = CraftCategory.ARTISAN)
+        r.outputItemId in setOf("sprinkler_basic", "sprinkler_quality", "sprinkler_iridium", "scarecrow", "lightning_rod", "charcoal_kiln", "rain_collector", "tapper", "furnace", "fert_basic", "fert_quality", "chest") ->
+            r.copy(category = CraftCategory.FARM_TECH)
+        else -> r.copy(category = CraftCategory.SURVIVAL)
+    }
+
+    val recipes: List<CraftingRecipe> = (listOf(
         CraftingRecipe("craft_campfire", "campfire_kit", 1, mapOf("wood" to 8, "stone" to 4), false, "Warmth (+14°C), night light, and outdoor cooking."),
         CraftingRecipe("craft_tent", "camping_tent", 1, mapOf("wood" to 14, "stone" to 6, "sap" to 2), false, "Portable 2.4m shelter to sleep & cloud-save anywhere."),
         CraftingRecipe("craft_fert_basic", "fert_basic", 1, mapOf("sap" to 2), false, "+15% Silver/Gold crop quality bonus."),
-        CraftingRecipe("craft_fert_quality", "fert_quality", 1, mapOf("sap" to 3, "wild_flower" to 1), false, "+35% Gold crop quality bonus."),
+        CraftingRecipe("craft_fert_quality", "fert_quality", 1, mapOf("sap" to 2, ANY_FISH_INGREDIENT_KEY to 1), false, "+35% Gold crop quality bonus (uses 2 Sap + any Fish)."),
         CraftingRecipe("craft_lightning_rod", "lightning_rod", 1, mapOf("copper_ore" to 2, "stone" to 3), false, "Intercepts summer lightning to produce 500 G Battery Packs."),
         CraftingRecipe("craft_trail_ration", "trail_ration", 1, mapOf("wild_berry" to 2, "crop_potato" to 1), false, "Compact ration restoring +40 Hunger and +25 Stamina."),
         CraftingRecipe("craft_roasted_roots", "roasted_roots", 1, mapOf("crop_radish" to 1, "wood" to 1), true, "Campfire meal (+30 Hunger, +20 Stamina, +15 HP)."),
-        CraftingRecipe("craft_veg_soup", "veg_soup", 1, mapOf("crop_potato" to 1, "crop_tomato" to 1), true, "Hot soup (+45 Hunger, +30 HP, +25 Stamina, +4°C)."),
-        CraftingRecipe("craft_fresh_bread", "fresh_bread", 1, mapOf("crop_wheat" to 2), true, "Baked from milled Golden Wheat (+35 Hunger, +20 Stamina)."),
-        CraftingRecipe("craft_watermelon_juice", "watermelon_juice", 1, mapOf("crop_watermelon" to 1), true, "Chilled juice (+60 Thirst, +30 Stamina, -6°C cooling)."),
-        CraftingRecipe("craft_pumpkin_pie", "pumpkin_pie", 1, mapOf("crop_pumpkin" to 1, "crop_wheat" to 1), true, "+80 Hunger, +50 HP/Stamina & +15% Mining speed buff!"),
+        CraftingRecipe("craft_veg_soup", "veg_soup", 1, mapOf("crop_potato" to 1, "crop_tomato" to 1), true, "Hot soup (+45 Hunger, +30 HP, +25 Stamina, +4°C).", requiresKitchen = true),
+        CraftingRecipe("craft_fresh_bread", "fresh_bread", 1, mapOf("crop_wheat" to 2), true, "Baked from Golden Wheat (+35 Hunger, +20 Stamina).", requiresKitchen = true),
+        CraftingRecipe("craft_watermelon_juice", "watermelon_juice", 1, mapOf("crop_watermelon" to 1), false, "Chilled juice (+60 Thirst, +30 Stamina, -6°C cooling).", requiresKitchen = true),
+        CraftingRecipe("craft_pumpkin_pie", "pumpkin_pie", 1, mapOf("crop_pumpkin" to 1, "crop_wheat" to 1), true, "+80 Hunger, +50 HP/Stamina & +15% Mining speed buff!", requiresKitchen = true),
         CraftingRecipe("craft_herbal_tea", "herbal_tea", 1, mapOf("medicinal_herb" to 1, "wild_flower" to 1), true, "+30 Thirst, +10°C Winter warmth & cures sickness."),
-    ) + ExplorationCatalog.recipes + RanchAndFishCatalog.recipes
+    ) + ExplorationCatalog.recipes + RanchAndFishCatalog.recipes + Step5Catalog.recipes).map(::categorize)
 
     fun starterSlots(totalSlots: Int = 30): List<InventorySlot> {
         val base = MutableList(totalSlots) { InventorySlot(slotIndex = it) }

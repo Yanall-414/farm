@@ -103,10 +103,11 @@ internal object RanchEntityDrawer {
         meshes: MeshRegistry,
         textures: ProceduralTextures,
         elapsedSec: Float,
-        uModel: Int, uBaseColor: Int, uMat: Int, uReceiveSnow: Int,
+        uModel: Int, uBaseColor: Int, uMat: Int, uReceiveSnow: Int, uUseNormal: Int,
         modelM: FloatArray,
     ) {
         GLES30.glUniform1f(uReceiveSnow, 0f)
+        GLES30.glUniform1f(uUseNormal, 0f)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, textures.textureIds[2])
 
@@ -154,9 +155,13 @@ internal object RanchEntityDrawer {
     }
 
     private fun meshForAnimal(s: AnimalSpecies): String = when (s) {
-        AnimalSpecies.CHICKEN, AnimalSpecies.DUCK -> "animal_bird"
+        AnimalSpecies.COW -> "animal_cow"
+        AnimalSpecies.GOAT -> "animal_goat"
+        AnimalSpecies.SHEEP -> "animal_sheep"
+        AnimalSpecies.PIG -> "animal_pig"
+        AnimalSpecies.CHICKEN -> "animal_chicken"
+        AnimalSpecies.DUCK -> "animal_duck"
         AnimalSpecies.RABBIT -> "animal_rabbit"
-        else -> "animal_quadruped"
     }
 
     private fun meshForWildlife(k: WildlifeKind): String = when (k) {

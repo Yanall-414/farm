@@ -42,7 +42,8 @@ enum class ZoneId(val displayName: String, val ambientTempOffsetC: Float) {
 }
 
 enum class ItemCategory {
-    TOOL, SEED, SAPLING, FERTILIZER, CROP, RESOURCE, FOOD, DRINK, GEAR, CAMPING, WEAPON, FISH, ANIMAL_PRODUCT
+    TOOL, SEED, SAPLING, FERTILIZER, CROP, RESOURCE, FOOD, DRINK, GEAR, CAMPING, WEAPON, FISH, ANIMAL_PRODUCT,
+    GEODE, ARTIFACT,
 }
 
 enum class ToolType {
@@ -83,11 +84,11 @@ enum class ToolTier(
         val sideZ = stepX
         return when (this) {
             PRIMITIVE -> listOf(0 to 0)
-            COPPER -> (0..2).map { i -> stepX * i to stepZ * i } // 1x3
-            IRON -> (0..4).map { i -> stepX * i to stepZ * i } // 1x5
-            SILVER -> (-1..1).flatMap { s -> (0..2).map { f -> stepX * f + sideX * s to stepZ * f + sideZ * s } } // 3x3
-            GOLD -> (-1..1).flatMap { s -> (0..5).map { f -> stepX * f + sideX * s to stepZ * f + sideZ * s } } // 3x6
-            IRIDIUM -> (-2..3).flatMap { s -> (0..5).map { f -> stepX * f + sideX * s to stepZ * f + sideZ * s } } // 6x6
+            COPPER -> (0..2).map { i -> stepX * i to stepZ * i }
+            IRON -> (0..4).map { i -> stepX * i to stepZ * i }
+            SILVER -> (-1..1).flatMap { s -> (0..2).map { f -> stepX * f + sideX * s to stepZ * f + sideZ * s } }
+            GOLD -> (-1..1).flatMap { s -> (0..5).map { f -> stepX * f + sideX * s to stepZ * f + sideZ * s } }
+            IRIDIUM -> (-2..3).flatMap { s -> (0..5).map { f -> stepX * f + sideX * s to stepZ * f + sideZ * s } }
         }
     }
 
@@ -97,10 +98,50 @@ enum class ToolTier(
     }
 }
 
+enum class GrassDensity(val displayName: String, val multiplier: Float) {
+    OFF("Off", 0f),
+    STANDARD("Standard", 0.65f),
+    DENSE("Dense", 1.0f);
+
+    companion object {
+        fun fromRaw(raw: String?): GrassDensity = entries.firstOrNull { it.name == raw } ?: STANDARD
+    }
+}
+
 enum class GraphicsQuality(val displayName: String, val shadowMapSize: Int, val bloomEnabled: Boolean, val particleScale: Float) {
-    MEDIUM("Medium", 1024, false, 0.6f),
+    MEDIUM("Medium", 1024, false, 0.65f),
     HIGH("High", 1536, true, 1.0f),
-    ULTRA("Ultra", 2048, true, 1.4f);
+    ULTRA("Ultra", 2048, true, 1.45f);
+
+    fun applyPreset(current: GameSettings): GameSettings = when (this) {
+        MEDIUM -> current.copy(
+            graphicsQuality = this,
+            rainShaderEnabled = true,
+            waterReflectionsEnabled = false,
+            dynamicCloudsEnabled = true,
+            volumetricRaysEnabled = false,
+            grassDensity = GrassDensity.OFF,
+            ssaoAndBloomEnabled = false,
+        )
+        HIGH -> current.copy(
+            graphicsQuality = this,
+            rainShaderEnabled = true,
+            waterReflectionsEnabled = true,
+            dynamicCloudsEnabled = true,
+            volumetricRaysEnabled = true,
+            grassDensity = GrassDensity.STANDARD,
+            ssaoAndBloomEnabled = true,
+        )
+        ULTRA -> current.copy(
+            graphicsQuality = this,
+            rainShaderEnabled = true,
+            waterReflectionsEnabled = true,
+            dynamicCloudsEnabled = true,
+            volumetricRaysEnabled = true,
+            grassDensity = GrassDensity.DENSE,
+            ssaoAndBloomEnabled = true,
+        )
+    }
 
     companion object {
         fun fromRaw(raw: String?): GraphicsQuality = entries.firstOrNull { it.name == raw } ?: HIGH
@@ -122,7 +163,8 @@ enum class AudioCue {
     AXE_WOOD, PICK_ORE, HOE_TILL, WATER_SPLASH, AUTO_SIP, STOMACH_GROWL,
     LOW_STAMINA_BREATH, FOOTSTEP_GRASS, FOOTSTEP_STONE, COIN_TRADE, UI_TAP,
     MONSTER_HIT, FISH_SPLASH, TENT_PITCH, CAMPFIRE_LIGHT, SLEEP_CHIME,
-    MUSIC_FARM, MUSIC_CAVE, MUSIC_TENSION,
+    GIFT, GEODE_CRACK, FESTIVAL, CHEST_OPEN, DOOR_BUILD,
+    MUSIC_FARM, MUSIC_TOWN, MUSIC_WOODS, MUSIC_PEAKS, MUSIC_CAVE, MUSIC_TENSION,
 }
 
 enum class CameraMode {
@@ -132,6 +174,7 @@ enum class CameraMode {
 enum class HudModal {
     NONE, BAG, CRAFT, MARKET, SETTINGS, SLEEP_PROMPT, CLINIC_REPORT,
     WORLD_MAP, SMITHY, CAVERN_ELEVATOR, SMELTER, FISHING, LIVESTOCK, ARTISAN_MACHINE,
+    NPC_DIALOGUE, SOCIAL_DIRECTORY, MAILBOX, CARPENTRY, TAILOR, FESTIVAL, CHEST, SHIPPING_SUMMARY,
 }
 
 enum class NodeKind {
@@ -144,53 +187,12 @@ enum class NodeKind {
     CHARCOAL_KILN, RAIN_COLLECTOR, KEG, PRESERVES_JAR, CHEESE_PRESS, MAYO_MACHINE,
     LOOM, OIL_MAKER, CRYSTALARIUM, SPRINKLER_BASIC, SPRINKLER_QUALITY, SPRINKLER_IRIDIUM,
     SCARECROW, SNARE_TRAP,
+    CHEST, MAILBOX, GREENHOUSE, CARPENTRY_BENCH, TAILOR_COUNTER, FESTIVAL_TOTEM,
 }
 
 enum class MonsterKind {
     GREEN_SLIME, CAVE_BUG, ICE_BAT, SKELETON, BLUE_SLIME,
     SHADOW_GHOST, FIRE_BAT, STONE_GOLEM, MINI_DRAGON, CAVE_MUMMY, GOLDEN_SLIME,
-}
-
-data class MonsterEntity(
-    val id: String,
-    val kind: MonsterKind,
-    val x: Float,
-    val z: Float,
-    val yawDeg: Float = 0f,
-    val hp: Int,
-    val maxHp: Int,
-    val attackCooldownSec: Float = 0f,
-    val hitFlashSec: Float = 0f,
-) {
-    val isAlive: Boolean get() = hp > 0
-}
-
-data class ProjectileArrow(
-    val id: Long,
-    val x: Float,
-    val y: Float,
-    val z: Float,
-    val vx: Float,
-    val vz: Float,
-    val damage: Int,
-    val lifeSec: Float = 1.6f,
-)
-
-data class ToolUpgradeJob(
-    val toolType: ToolType,
-    val targetTier: ToolTier,
-    val completeAbsDay: Int,
-)
-
-data class ActiveSmelter(
-    val nodeId: String,
-    val recipeId: String,
-    val outputItemId: String,
-    val startTotalGameMinutes: Float,
-    val durationGameMinutes: Float,
-) {
-    fun isReady(nowTotalGameMinutes: Float): Boolean =
-        nowTotalGameMinutes >= startTotalGameMinutes + durationGameMinutes
 }
 
 data class VitalEffects(
@@ -202,6 +204,8 @@ data class VitalEffects(
     val causesSickness: Boolean = false,
     val curesSickness: Boolean = false,
     val grantsMiningBuff: Boolean = false,
+    val maxHpDelta: Float = 0f,
+    val maxStaminaDelta: Float = 0f,
 )
 
 data class ItemDef(
@@ -342,8 +346,6 @@ data class WorldNode(
     val isActive: Boolean get() = hp > 0
 }
 
-data class LostItemEntry(val itemId: String, val quantity: Int, val recoveryCostGold: Int)
-
 data class CraftingRecipe(
     val id: String,
     val outputItemId: String,
@@ -351,6 +353,8 @@ data class CraftingRecipe(
     val ingredients: Map<String, Int>,
     val requiresCampfire: Boolean = false,
     val description: String,
+    val requiresKitchen: Boolean = false,
+    val category: CraftCategory = CraftCategory.SURVIVAL,
 )
 
 data class FloatingIndicator(
@@ -362,20 +366,31 @@ data class FloatingIndicator(
 data class GameSettings(
     val graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH,
     val targetFpsMode: TargetFpsMode = TargetFpsMode.UNLIMITED,
-    val masterVolume: Float = 0.85f, val sfxVolume: Float = 0.90f, val musicVolume: Float = 0.55f,
+    val masterVolume: Float = 0.85f,
+    val sfxVolume: Float = 0.90f,
+    val musicVolume: Float = 0.55f,
     val hapticsEnabled: Boolean = true,
+    val rainShaderEnabled: Boolean = true,
+    val waterReflectionsEnabled: Boolean = true,
+    val dynamicCloudsEnabled: Boolean = true,
+    val volumetricRaysEnabled: Boolean = true,
+    val grassDensity: GrassDensity = GrassDensity.STANDARD,
+    val ssaoAndBloomEnabled: Boolean = true,
 )
 
 data class ContextualAction(
-    val label: String, val enabled: Boolean, val targetKind: String, val targetId: String = "",
-)
-
-data class ClinicIncidentReport(
-    val title: String, val summary: String, val goldLost: Int, val recoveredNote: String,
+    val label: String,
+    val enabled: Boolean,
+    val targetKind: String,
+    val targetId: String = "",
+    val secondaryLabel: String? = null,
+    val secondaryTargetKind: String = "",
+    val secondaryTargetId: String = "",
 )
 
 data class GameStateSnapshot(
     val gold: Int = 500,
+    val festivalTokens: Int = 0,
     val time: TimeState = TimeState(),
     val vitals: VitalsState = VitalsState(),
     val activeZone: ZoneId = ZoneId.HOMESTEAD,
@@ -388,8 +403,13 @@ data class GameStateSnapshot(
     val isSprinting: Boolean = false,
     val backpackTier: Int = 0,
     val armorTier: Int = 0,
+    val houseTier: Int = 0, // 0=Starter, 1=Kitchen, 2=Nursery, 3=Cellar
+    val greenhouseRestored: Boolean = false,
+    val ownedTailorGearIds: Set<String> = emptySet(),
     val activeHotbarIndex: Int = 0,
     val slots: List<InventorySlot> = emptyList(),
+    val chests: Map<String, ChestContainer> = emptyMap(),
+    val activeChestNodeId: String? = null,
     val farmTiles: Map<String, FarmTileState> = emptyMap(),
     val fruitTrees: List<FruitTreeState> = emptyList(),
     val worldNodes: List<WorldNode> = emptyList(),
@@ -410,7 +430,17 @@ data class GameStateSnapshot(
     val activeMachineNodeId: String? = null,
     val fishingGame: FishingMiniGameState? = null,
     val lostAndFound: List<LostItemEntry> = emptyList(),
+    val museumArtifacts: Set<String> = emptySet(),
     val shippingBinGoldPending: Int = 0,
+    val shippingBinItems: List<ShippingLineItem> = emptyList(),
+    val lastShippingSummary: ShippingSummary? = null,
+    val npcSocials: Map<String, NpcSocialState> = emptyMap(),
+    val npcPoses: List<NpcRuntimePose> = emptyList(),
+    val activeNpcId: String? = null,
+    val activeNpcLine: String = "",
+    val mailbox: List<MailMessage> = emptyList(),
+    val festivalState: FestivalActiveState? = null,
+    val festivalStrawberryUnlocked: Boolean = false,
     val riverIceBroken: Boolean = false,
     val snowCoverAmount: Float = 0f,
     val inHotSprings: Boolean = false,
@@ -431,6 +461,7 @@ data class GameStateSnapshot(
     val statusBanner: String? = null,
     val clinicReport: ClinicIncidentReport? = null,
     val currentFps: Int = 60,
+    val isGuestMode: Boolean = false,
     val isSyncingCloud: Boolean = false,
     val lastCloudSyncLabel: String = "Synced",
 ) {
@@ -443,6 +474,20 @@ data class GameStateSnapshot(
         }
     val selectedSlot: InventorySlot? get() = slots.getOrNull(activeHotbarIndex)
     val selectedItemDef: ItemDef? get() = selectedSlot?.itemId?.let { ItemDatabase.get(it) }
+    val unreadMailCount: Int get() = mailbox.count { !it.read || (it.attachedItemId != null && !it.claimed) || (it.attachedGold > 0 && !it.claimed) }
+    val hasGeneralShopDiscount: Boolean get() = npcSocials["npc_arthur"]?.hasDiscountPerk == true || mailbox.any { it.unlocksDiscount && it.claimed }
+    val houseKitchenUnlocked: Boolean get() = houseTier >= 1
+    val houseNurseryUnlocked: Boolean get() = houseTier >= 2
+    val houseCellarUnlocked: Boolean get() = houseTier >= 3
+    val clothingColdBonusC: Float
+        get() {
+            var c = 0f
+            if ("coat_wool" in ownedTailorGearIds) c += 10f
+            if ("gloves_wool" in ownedTailorGearIds) c += 5f
+            return c
+        }
+    val clothingHeatCoolingC: Float
+        get() = if ("hat_sun" in ownedTailorGearIds) 6f else 0f
     val armorReductionFraction: Float
         get() = when (armorTier) {
             1 -> 0.15f
@@ -456,6 +501,9 @@ data class GameStateSnapshot(
             HudModal.CLINIC_REPORT, HudModal.SMITHY, HudModal.CAVERN_ELEVATOR,
             HudModal.WORLD_MAP, HudModal.SMELTER, HudModal.FISHING,
             HudModal.LIVESTOCK, HudModal.ARTISAN_MACHINE,
+            HudModal.NPC_DIALOGUE, HudModal.SOCIAL_DIRECTORY, HudModal.MAILBOX,
+            HudModal.CARPENTRY, HudModal.TAILOR, HudModal.FESTIVAL,
+            HudModal.CHEST, HudModal.SHIPPING_SUMMARY,
         )
 
     fun nodesForActiveZone(): List<WorldNode> = when (activeZone) {

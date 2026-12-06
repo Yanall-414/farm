@@ -10,6 +10,7 @@ import com.example.domain.GameStateSnapshot
 import com.example.domain.InventorySlot
 import com.example.domain.ItemDatabase
 import com.example.domain.LostItemEntry
+import com.example.domain.NodeKind
 import com.example.domain.Season
 import com.example.domain.TimeState
 import com.example.domain.ToolType
@@ -20,6 +21,7 @@ import com.example.domain.ZoneId
 import com.example.simulation.CavernManager
 import com.example.simulation.HomesteadWorld
 import com.example.simulation.InventoryManager
+import com.example.simulation.SocialManager
 import com.example.simulation.TimeManager
 import com.example.simulation.ZoneWorldBuilder
 import com.google.firebase.Firebase
@@ -43,6 +45,7 @@ class GameSaveRepository(
 
     private val inventoryManager = InventoryManager()
     private val cavernManager = CavernManager(inventoryManager)
+    private val socialManager = SocialManager(inventoryManager)
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -55,6 +58,7 @@ class GameSaveRepository(
     private fun farmChunkRef(uid: String) = primaryRef(uid).collection("chunks").document("farm")
     private fun worldProgressChunkRef(uid: String) = primaryRef(uid).collection("chunks").document("world_progress")
     private fun livestockChunkRef(uid: String) = primaryRef(uid).collection("chunks").document("livestock")
+    private fun socialChunkRef(uid: String) = primaryRef(uid).collection("chunks").document("social")
 
     suspend fun loadOrInitialize(userId: String): Result<GameStateSnapshot> {
         val path = "users/$userId/saves/primary"
@@ -64,8 +68,8 @@ class GameSaveRepository(
 
             val primarySnap = primaryRef(uid).get().await()
             if (!primarySnap.exists()) {
-                val fresh = createInitialSnapshot()
-                saveFullBatch(uid, fresh, primaryCreate = true, wpCreate = true, lsCreate = true).getOrThrow()
+                val fresh = socialManager.ensureInitialized(createInitialSnapshot())
+                saveFullBatch(uid, fresh, primaryCreate = true, wpCreate = true, lsCreate = true, socCreate = true).getOrThrow()
                 return Result.success(fresh)
             }
 
@@ -75,6 +79,7 @@ class GameSaveRepository(
             val farmDoc = farmChunkRef(uid).get().await().toObject(FarmChunkDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             val wpDoc = worldProgressChunkRef(uid).get().await().toObject(WorldProgressChunkDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
             val lsDoc = livestockChunkRef(uid).get().await().toObject(LivestockChunkDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            val socDoc = socialChunkRef(uid).get().await().toObject(SocialChunkDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
 
             val backpackTier = primary.backpackTier.toInt().coerceIn(0, 2)
             val toolTiers = WorldProgressSerializer.parseToolTiers(wpDoc?.toolTiers)
@@ -106,12 +111,15 @@ class GameSaveRepository(
             } else null
 
             val homeNodes = parseNodes(farmDoc?.nodes).let { loaded ->
-                val hasPortal = loaded.any { it.kind == com.example.domain.NodeKind.PORTAL_GATE }
-                if (hasPortal) loaded else HomesteadWorld.defaultWorldNodes().filter { it.kind == com.example.domain.NodeKind.PORTAL_GATE } + loaded
+                val required = listOf(NodeKind.PORTAL_GATE, NodeKind.MAILBOX, NodeKind.GREENHOUSE)
+                val existingKinds = loaded.map { it.kind }.toSet()
+                val missing = HomesteadWorld.defaultWorldNodes().filter { it.kind in required && it.kind !in existingKinds }
+                loaded + missing
             }
 
-            val snapshot = GameStateSnapshot(
+            val baseSnapshot = GameStateSnapshot(
                 gold = primary.gold.toInt(),
+                festivalTokens = socDoc?.festivalTokens?.toInt()?.coerceAtLeast(0) ?: 0,
                 time = timeState,
                 vitals = VitalsState(
                     hp = primary.hp.toFloat(), maxHp = primary.maxHp.toFloat(),
@@ -128,8 +136,19 @@ class GameSaveRepository(
                 playerZ = primary.playerZ.toFloat(),
                 backpackTier = backpackTier,
                 armorTier = wpDoc?.armorTier?.toInt()?.coerceIn(0, 3) ?: 0,
+                houseTier = socDoc?.houseTier?.toInt()?.coerceIn(0, 3) ?: 0,
+                greenhouseRestored = socDoc?.greenhouseRestored ?: false,
+                ownedTailorGearIds = socDoc?.ownedTailorGearIds?.toSet().orEmpty(),
+                museumArtifacts = socDoc?.museumArtifacts?.toSet().orEmpty(),
+                festivalStrawberryUnlocked = socDoc?.festivalStrawberryUnlocked ?: false,
+                npcSocials = SocialChunkSerializer.parseNpcSocials(socDoc?.npcSocials),
+                mailbox = SocialChunkSerializer.parseMailbox(socDoc?.mailbox),
+                festivalState = SocialChunkSerializer.parseFestivalState(socDoc?.festivalState),
+                lastShippingSummary = SocialChunkSerializer.parseShippingSummary(socDoc?.lastShippingSummary),
                 activeHotbarIndex = primary.activeHotbarIndex.toInt().coerceIn(0, 9),
                 slots = parsedSlots,
+                chests = SocialChunkSerializer.parseChests(invDoc?.chests),
+                shippingBinItems = SocialChunkSerializer.parseShippingLines(invDoc?.shippingBinItems),
                 farmTiles = parseTiles(farmDoc?.tiles),
                 fruitTrees = parseFruitTrees(farmDoc?.fruitTrees),
                 worldNodes = homeNodes,
@@ -155,7 +174,7 @@ class GameSaveRepository(
                 animals = LivestockChunkSerializer.parseAnimals(lsDoc?.animals),
                 machineJobs = LivestockChunkSerializer.parseMachines(lsDoc?.machines),
             )
-            Result.success(snapshot)
+            Result.success(socialManager.ensureInitialized(baseSnapshot))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -172,7 +191,8 @@ class GameSaveRepository(
             val primaryExists = primaryRef(uid).get().await().exists()
             val wpExists = worldProgressChunkRef(uid).get().await().exists()
             val lsExists = livestockChunkRef(uid).get().await().exists()
-            saveFullBatch(uid, snapshot, primaryCreate = !primaryExists, wpCreate = !wpExists, lsCreate = !lsExists)
+            val socExists = socialChunkRef(uid).get().await().exists()
+            saveFullBatch(uid, snapshot, primaryCreate = !primaryExists, wpCreate = !wpExists, lsCreate = !lsExists, socCreate = !socExists)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -211,6 +231,7 @@ class GameSaveRepository(
         primaryCreate: Boolean,
         wpCreate: Boolean,
         lsCreate: Boolean,
+        socCreate: Boolean,
     ): Result<Unit> {
         val batch = db.batch()
         val pRef = primaryRef(uid)
@@ -218,6 +239,7 @@ class GameSaveRepository(
         val fRef = farmChunkRef(uid)
         val wpRef = worldProgressChunkRef(uid)
         val lsRef = livestockChunkRef(uid)
+        val socRef = socialChunkRef(uid)
 
         val primaryFields = mutableMapOf<String, Any>(
             "gold" to snapshot.gold.coerceAtLeast(0).toLong(),
@@ -256,6 +278,9 @@ class GameSaveRepository(
         val lostMaps = snapshot.lostAndFound.take(15).map { e ->
             mapOf("itemId" to e.itemId, "quantity" to e.quantity.toLong(), "recoveryCostGold" to e.recoveryCostGold.toLong())
         }
+        val chestMaps = SocialChunkSerializer.serializeChests(snapshot.chests)
+        val shipLineMaps = SocialChunkSerializer.serializeShippingLines(snapshot.shippingBinItems)
+
         val tileMaps = snapshot.farmTiles.values.take(200).map { t ->
             mapOf("gx" to t.gx.toLong(), "gz" to t.gz.toLong(), "tilled" to t.tilled, "watered" to t.watered, "frozen" to t.frozen, "seedId" to (t.seedId ?: ""), "fertilizer" to t.fertilizer.name, "growthDays" to t.growthDays.toLong(), "maxGrowthDays" to t.maxGrowthDays.toLong(), "readyToHarvest" to t.readyToHarvest, "isGiant" to t.isGiant)
         }
@@ -278,11 +303,11 @@ class GameSaveRepository(
             primaryFields["userId"] = uid
             primaryFields["createdAt"] = FieldValue.serverTimestamp()
             batch.set(pRef, primaryFields)
-            batch.set(iRef, mapOf("userId" to uid, "slots" to slotMaps, "lostAndFound" to lostMaps, "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()))
+            batch.set(iRef, mapOf("userId" to uid, "slots" to slotMaps, "lostAndFound" to lostMaps, "chests" to chestMaps, "shippingBinItems" to shipLineMaps, "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()))
             batch.set(fRef, mapOf("userId" to uid, "tiles" to tileMaps, "nodes" to nodeMaps, "fruitTrees" to treeMaps, "createdAt" to FieldValue.serverTimestamp(), "updatedAt" to FieldValue.serverTimestamp()))
         } else {
             batch.update(pRef, primaryFields)
-            batch.update(iRef, mapOf("slots" to slotMaps, "lostAndFound" to lostMaps, "updatedAt" to FieldValue.serverTimestamp()))
+            batch.update(iRef, mapOf("slots" to slotMaps, "lostAndFound" to lostMaps, "chests" to chestMaps, "shippingBinItems" to shipLineMaps, "updatedAt" to FieldValue.serverTimestamp()))
             batch.update(fRef, mapOf("tiles" to tileMaps, "nodes" to nodeMaps, "fruitTrees" to treeMaps, "updatedAt" to FieldValue.serverTimestamp()))
         }
 
@@ -297,19 +322,34 @@ class GameSaveRepository(
         )
 
         if (wpCreate) {
-            wpFields["userId"] = uid
-            wpFields["createdAt"] = FieldValue.serverTimestamp()
-            batch.set(wpRef, wpFields)
+            wpFields["userId"] = uid; wpFields["createdAt"] = FieldValue.serverTimestamp(); batch.set(wpRef, wpFields)
         } else {
             batch.update(wpRef, wpFields)
         }
 
         if (lsCreate) {
-            lsFields["userId"] = uid
-            lsFields["createdAt"] = FieldValue.serverTimestamp()
-            batch.set(lsRef, lsFields)
+            lsFields["userId"] = uid; lsFields["createdAt"] = FieldValue.serverTimestamp(); batch.set(lsRef, lsFields)
         } else {
             batch.update(lsRef, lsFields)
+        }
+
+        val socFields = mutableMapOf<String, Any>(
+            "houseTier" to snapshot.houseTier.coerceIn(0, 3).toLong(),
+            "greenhouseRestored" to snapshot.greenhouseRestored,
+            "festivalTokens" to snapshot.festivalTokens.coerceIn(0, 100000).toLong(),
+            "festivalStrawberryUnlocked" to snapshot.festivalStrawberryUnlocked,
+            "ownedTailorGearIds" to snapshot.ownedTailorGearIds.take(8),
+            "museumArtifacts" to snapshot.museumArtifacts.take(16),
+            "npcSocials" to SocialChunkSerializer.serializeNpcSocials(snapshot.npcSocials),
+            "mailbox" to SocialChunkSerializer.serializeMailbox(snapshot.mailbox),
+            "festivalState" to SocialChunkSerializer.serializeFestivalState(snapshot.festivalState),
+            "lastShippingSummary" to SocialChunkSerializer.serializeShippingSummary(snapshot.lastShippingSummary),
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (socCreate) {
+            socFields["userId"] = uid; socFields["createdAt"] = FieldValue.serverTimestamp(); batch.set(socRef, socFields)
+        } else {
+            batch.update(socRef, socFields)
         }
 
         batch.commit().await()

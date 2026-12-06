@@ -1,9 +1,9 @@
 package com.example.data
 
-import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import androidx.annotation.Keep
 
 @Keep
 @IgnoreExtraProperties
@@ -46,6 +46,8 @@ data class InventoryChunkDoc(
     val userId: String = "",
     val slots: List<Map<String, Any>> = emptyList(),
     val lostAndFound: List<Map<String, Any>> = emptyList(),
+    val chests: List<Map<String, Any>> = emptyList(),
+    val shippingBinItems: List<Map<String, Any>> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -89,3 +91,20 @@ data class LivestockChunkDoc(
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
+@Keep
+@IgnoreExtraProperties
+data class SocialChunkDoc(
+    val userId: String = "",
+    val houseTier: Long = 0L,
+    val greenhouseRestored: Boolean = false,
+    val festivalTokens: Long = 0L,
+    val festivalStrawberryUnlocked: Boolean = false,
+    val ownedTailorGearIds: List<String> = emptyList(),
+    val museumArtifacts: List<String> = emptyList(),
+    val npcSocials: Map<String, Map<String, Any>> = emptyMap(),
+    val mailbox: List<Map<String, Any>> = emptyList(),
+    val festivalState: Map<String, Any> = emptyMap(),
+    val lastShippingSummary: Map<String, Any> = emptyMap(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)

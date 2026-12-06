@@ -190,6 +190,89 @@ class MeshGeometryAccumulator {
         }
     }
 
+    fun addTaperedLimb(
+        x0: Float, y0: Float, z0: Float,
+        x1: Float, y1: Float, z1: Float,
+        r0: Float, r1: Float,
+        segments: Int = 8,
+        wind0: Float = 0f, wind1: Float = 0f,
+    ) {
+        val dx = x1 - x0; val dy = y1 - y0; val dz = z1 - z0
+        val len = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.001f)
+        val ax = dx / len; val ay = dy / len; val az = dz / len
+        // Orthogonal basis (u, v) perpendicular to axis a
+        val refX = if (kotlin.math.abs(ay) < 0.9f) 0f else 1f
+        val refY = if (kotlin.math.abs(ay) < 0.9f) 1f else 0f
+        val refZ = 0f
+        var ux = ay * refZ - az * refY
+        var uy = az * refX - ax * refZ
+        var uz = ax * refY - ay * refX
+        val uLen = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(0.001f)
+        ux /= uLen; uy /= uLen; uz /= uLen
+        val vx = ay * uz - az * uy
+        val vy = az * ux - ax * uz
+        val vz = ax * uy - ay * ux
+
+        val step = (Math.PI * 2.0 / segments).toFloat()
+        for (i in 0 until segments) {
+            val a0 = i * step; val a1 = (i + 1) * step
+            val c0 = kotlin.math.cos(a0); val s0 = kotlin.math.sin(a0)
+            val c1 = kotlin.math.cos(a1); val s1 = kotlin.math.sin(a1)
+            val n0x = ux * c0 + vx * s0; val n0y = uy * c0 + vy * s0; val n0z = uz * c0 + vz * s0
+            val n1x = ux * c1 + vx * s1; val n1y = uy * c1 + vy * s1; val n1z = uz * c1 + vz * s1
+            val mx = (n0x + n1x) * 0.5f; val my = (n0y + n1y) * 0.5f; val mz = (n0z + n1z) * 0.5f
+            val mLen = sqrt(mx * mx + my * my + mz * mz).coerceAtLeast(0.001f)
+            addQuad(
+                x0 + n0x * r0, y0 + n0y * r0, z0 + n0z * r0,
+                x0 + n1x * r0, y0 + n1y * r0, z0 + n1z * r0,
+                x1 + n1x * r1, y1 + n1y * r1, z1 + n1z * r1,
+                x1 + n0x * r1, y1 + n0y * r1, z1 + n0z * r1,
+                mx / mLen, my / mLen, mz / mLen,
+                wind0, wind1,
+            )
+        }
+    }
+
+    fun addEllipsoid(
+        cx: Float, cy: Float, cz: Float,
+        rx: Float, ry: Float, rz: Float,
+        latSeg: Int = 6, lonSeg: Int = 10,
+        windBottom: Float = 0f, windTop: Float = 0f,
+    ) {
+        val startVert = (verts.size / 9)
+        for (lat in 0..latSeg) {
+            val theta = (lat.toFloat() / latSeg) * Math.PI.toFloat()
+            val sinT = kotlin.math.sin(theta)
+            val cosT = kotlin.math.cos(theta)
+            val yRatio = (1f - cosT) * 0.5f
+            val w = windBottom + (windTop - windBottom) * yRatio
+            for (lon in 0..lonSeg) {
+                val phi = (lon.toFloat() / lonSeg) * (Math.PI * 2.0).toFloat()
+                val sinP = kotlin.math.sin(phi)
+                val cosP = kotlin.math.cos(phi)
+                val nx = sinT * cosP
+                val ny = -cosT
+                val nz = sinT * sinP
+                pushVertex(
+                    cx + nx * rx, cy + ny * ry, cz + nz * rz,
+                    nx, ny, nz,
+                    lon.toFloat() / lonSeg, 1f - yRatio, w,
+                )
+            }
+        }
+        val stride = lonSeg + 1
+        for (lat in 0 until latSeg) {
+            for (lon in 0 until lonSeg) {
+                val a = (startVert + lat * stride + lon).toShort()
+                val b = (startVert + lat * stride + lon + 1).toShort()
+                val c = (startVert + (lat + 1) * stride + lon).toShort()
+                val d = (startVert + (lat + 1) * stride + lon + 1).toShort()
+                idx += a; idx += c; idx += b
+                idx += b; idx += c; idx += d
+            }
+        }
+    }
+
     fun pushVertex(
         x: Float, y: Float, z: Float,
         nx: Float, ny: Float, nz: Float,

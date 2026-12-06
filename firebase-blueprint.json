@@ -52,16 +52,18 @@
     },
     "InventoryChunk": {
       "title": "InventoryChunk",
-      "description": "Sharded hotbar, weighted quality backpack slots, and Clinic Lost & Found recovery entries.",
+      "description": "Sharded hotbar, weighted quality backpack slots, placed storage chests, queued shipping items, and Clinic Lost & Found entries.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "slots": { "type": "array" },
         "lostAndFound": { "type": "array" },
+        "chests": { "type": "array" },
+        "shippingBinItems": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "slots", "lostAndFound", "createdAt", "updatedAt"]
+      "required": ["userId", "slots", "lostAndFound", "chests", "shippingBinItems", "createdAt", "updatedAt"]
     },
     "FarmChunk": {
       "title": "FarmChunk",
@@ -111,13 +113,39 @@
       },
       "required": ["userId", "coopTier", "barnTier", "siloBuilt", "siloHay", "animals", "machines", "createdAt", "updatedAt"]
     },
+    "SocialChunk": {
+      "title": "SocialChunk",
+      "description": "House upgrade tier, restored Greenhouse flag, seasonal Tailor gear, Museum artifacts, 20 Villager relationships, Homestead Mailbox, Festivals, and overnight Shipping Summary.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "houseTier": { "type": "integer" },
+        "greenhouseRestored": { "type": "boolean" },
+        "festivalTokens": { "type": "integer" },
+        "festivalStrawberryUnlocked": { "type": "boolean" },
+        "ownedTailorGearIds": { "type": "array" },
+        "museumArtifacts": { "type": "array" },
+        "npcSocials": { "type": "object" },
+        "mailbox": { "type": "array" },
+        "festivalState": { "type": "object" },
+        "lastShippingSummary": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "houseTier", "greenhouseRestored", "festivalTokens",
+        "festivalStrawberryUnlocked", "ownedTailorGearIds", "museumArtifacts",
+        "npcSocials", "mailbox", "festivalState", "lastShippingSummary",
+        "createdAt", "updatedAt"
+      ]
+    },
     "Transaction": {
       "title": "Transaction",
       "description": "Immutable append-only gold/economy audit log.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
-        "txType": { "type": "string", "enum": ["SELL", "BUY", "CRAFT", "UPGRADE", "CLINIC_FEE", "RESCUE_FEE"] },
+        "txType": { "type": "string", "enum": ["SELL", "BUY", "CRAFT", "UPGRADE", "CLINIC_FEE", "RESCUE_FEE", "GEODE_CRACK"] },
         "amountGold": { "type": "integer" },
         "summary": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -132,7 +160,7 @@
     },
     "/users/{userId}/saves/primary/chunks/inventory": {
       "schema": { "$ref": "#/entities/InventoryChunk" },
-      "description": "User's sharded inventory and Lost & Found chunk."
+      "description": "User's sharded inventory, chests, shipping queue, and Lost & Found chunk."
     },
     "/users/{userId}/saves/primary/chunks/farm": {
       "schema": { "$ref": "#/entities/FarmChunk" },
@@ -145,6 +173,10 @@
     "/users/{userId}/saves/primary/chunks/livestock": {
       "schema": { "$ref": "#/entities/LivestockChunk" },
       "description": "User's ranch buildings, silo hay, animals, and artisan machines."
+    },
+    "/users/{userId}/saves/primary/chunks/social": {
+      "schema": { "$ref": "#/entities/SocialChunk" },
+      "description": "User's village social state, mailbox, house upgrades, greenhouse, tailor gear, artifacts, and festival progress."
     },
     "/users/{userId}/transactions/{txId}": {
       "schema": { "$ref": "#/entities/Transaction" },
