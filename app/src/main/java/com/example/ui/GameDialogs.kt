@@ -51,6 +51,8 @@ import com.example.domain.ItemCategory
 import com.example.domain.ItemDatabase
 import com.example.domain.LostItemEntry
 import com.example.domain.NodeKind
+import com.example.domain.ToolType
+import com.example.domain.ZoneId
 import com.example.simulation.HomesteadWorld
 import com.example.ui.theme.CoralCrimson
 import com.example.ui.theme.CrystalCyan
@@ -80,6 +82,11 @@ fun GameDialogs(
     onUpdateSettings: ((GameSettings) -> GameSettings) -> Unit,
     onSyncCloud: () -> Unit,
     onSignOut: () -> Unit,
+    onTravelZone: (ZoneId) -> Unit,
+    onEnterCavernFloor: (Int) -> Unit,
+    onStartToolUpgrade: (ToolType) -> Unit,
+    onStartSmelt: (String) -> Unit,
+    onCollectSmelt: (String) -> Unit,
 ) {
     when (snapshot.activeModal) {
         HudModal.NONE -> Unit
@@ -89,6 +96,10 @@ fun GameDialogs(
         HudModal.SETTINGS -> SettingsModal(snapshot, settings, onDismiss, onUpdateSettings, onSyncCloud, onSignOut)
         HudModal.SLEEP_PROMPT -> SleepPromptDialog(snapshot, onDismiss, onConfirmSleep)
         HudModal.CLINIC_REPORT -> ClinicReportDialog(snapshot, onDismiss)
+        HudModal.WORLD_MAP -> WorldMapModal(snapshot, onDismiss, onTravelZone)
+        HudModal.SMITHY -> SmithyModal(snapshot, onDismiss, onStartToolUpgrade, onBuyItem)
+        HudModal.CAVERN_ELEVATOR -> CavernElevatorModal(snapshot, onDismiss, onEnterCavernFloor)
+        HudModal.SMELTER -> SmelterModal(snapshot, onDismiss, onStartSmelt, onCollectSmelt)
     }
 }
 
@@ -151,9 +162,12 @@ private fun BagModal(
     val selectedSlot = snapshot.slots.getOrNull(selectedIdx)
     val selectedDef = selectedSlot?.itemId?.let { ItemDatabase.get(it) }
 
+    val tierSummary = listOf(ToolType.HOE, ToolType.AXE, ToolType.PICKAXE).joinToString("/") {
+        (snapshot.toolTiers[it]?.displayName ?: "Primitive").take(4)
+    }
     LandscapeModalShell(
         title = stringResource(R.string.bag_title),
-        subtitle = "Slots: ${snapshot.slots.size} • Weight: %.1f / %.0f kg".format(snapshot.totalWeightKg, snapshot.maxWeightKg),
+        subtitle = "Slots: ${snapshot.slots.size} • %.1f/%.0fkg • Tools: $tierSummary • Armor T${snapshot.armorTier}".format(snapshot.totalWeightKg, snapshot.maxWeightKg),
         onDismiss = onDismiss,
     ) {
         Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,6 +209,14 @@ private fun BagModal(
                                     maxLines = 2,
                                     modifier = Modifier.align(Alignment.Center),
                                 )
+                                if (slot.quality.badgeShort.isNotEmpty()) {
+                                    Text(
+                                        text = slot.quality.badgeShort,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                        color = HarvestGold,
+                                        modifier = Modifier.align(Alignment.TopEnd),
+                                    )
+                                }
                                 Text(
                                     text = "x${slot.quantity}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
@@ -222,7 +244,8 @@ private fun BagModal(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
                     if (selectedDef != null && selectedSlot != null) {
                         Column {
-                            Text(selectedDef.name, style = MaterialTheme.typography.titleMedium, color = HarvestGold)
+                            val qualityTag = if (selectedSlot.quality.badgeShort.isNotEmpty()) " (${selectedSlot.quality.displayName} ${selectedSlot.quality.badgeShort})" else ""
+                            Text("${selectedDef.name}$qualityTag", style = MaterialTheme.typography.titleMedium, color = HarvestGold)
                             Spacer(Modifier.height(4.dp))
                             Text(selectedDef.description, style = MaterialTheme.typography.bodyMedium, color = ParchmentLight)
                             Spacer(Modifier.height(8.dp))
@@ -231,6 +254,12 @@ private fun BagModal(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ParchmentMuted,
                             )
+                            if (selectedDef.basePrice > 0) {
+                                val unitVal = if (selectedDef.category == ItemCategory.CROP) {
+                                    (selectedDef.basePrice * selectedSlot.quality.priceMultiplier).toInt()
+                                } else selectedDef.basePrice
+                                Text("Sell Value: $unitVal G each", style = MaterialTheme.typography.labelSmall, color = HarvestGold)
+                            }
                             if (selectedSlot.maxCharges > 0) {
                                 Text(
                                     text = "Charges: ${selectedSlot.fillCharges}/${selectedSlot.maxCharges}",
@@ -240,12 +269,12 @@ private fun BagModal(
                             }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (selectedDef.vitalEffects != null) {
+                            if (selectedDef.vitalEffects != null || selectedDef.armorTierGranted > 0) {
                                 Button(
                                     onClick = { onUseSlot(selectedIdx) },
                                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("bag_use_button"),
                                 ) {
-                                    Text("Use / Consume")
+                                    Text(if (selectedDef.armorTierGranted > 0) "Equip Armor" else "Use / Consume")
                                 }
                             }
                             if (selectedIdx >= 10) {
@@ -283,7 +312,7 @@ private fun CraftModal(
     onDismiss: () -> Unit,
     onCraft: (CraftingRecipe) -> Unit,
 ) {
-    val nearCampfire = snapshot.worldNodes.any {
+    val nearCampfire = snapshot.nodesForActiveZone().any {
         it.isActive && it.kind == NodeKind.CAMPFIRE && HomesteadWorld.distance(snapshot.playerX, snapshot.playerZ, it.x, it.z) <= 5.5f
     }
 

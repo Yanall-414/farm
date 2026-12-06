@@ -10,6 +10,7 @@
     <string name="hud_bag">Bag</string>
     <string name="hud_craft">Craft</string>
     <string name="hud_market">Market</string>
+    <string name="hud_map">Map</string>
     <string name="hud_settings">Settings</string>
     <string name="hud_sprint">Sprint</string>
     <string name="hud_lock_on">Lock</string>
@@ -27,6 +28,7 @@
     <string name="status_deep_sleep">Deep Sleep (+15% Eff)</string>
     <string name="status_freezing">Freezing</string>
     <string name="status_overheating">Overheating</string>
+    <string name="status_mining_buff">Mining +15%</string>
     <string name="settings_title">Engine &amp; Survival Settings</string>
     <string name="settings_graphics">Graphics Quality</string>
     <string name="settings_fps">Target Frame Rate</string>
@@ -39,6 +41,10 @@
     <string name="bag_title">Field Pack &amp; Equipment</string>
     <string name="craft_title">Field Crafting &amp; Campfire</string>
     <string name="market_title">Frontier Outpost &amp; Lost &amp; Found</string>
+    <string name="world_map_title">TerraVale Horizon Map</string>
+    <string name="smithy_title">Garrick\'s Willow Town Smithy</string>
+    <string name="elevator_title">Deep Cavern Mine Elevator</string>
+    <string name="smelter_title">Stone Smelter Furnace</string>
     <string name="sleep_title">Rest &amp; Save Progress</string>
     <string name="close">Close</string>
 </resources>

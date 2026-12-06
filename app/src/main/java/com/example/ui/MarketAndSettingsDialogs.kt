@@ -24,6 +24,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -36,6 +40,7 @@ import com.example.domain.GraphicsQuality
 import com.example.domain.ItemCategory
 import com.example.domain.ItemDatabase
 import com.example.domain.LostItemEntry
+import com.example.domain.Season
 import com.example.domain.TargetFpsMode
 import com.example.ui.theme.CoralCrimson
 import com.example.ui.theme.HarvestGold
@@ -54,13 +59,17 @@ internal fun MarketModal(
     onUpgradePack: () -> Unit,
     onRecoverLost: (LostItemEntry) -> Unit,
 ) {
+    var seasonFilter by remember(snapshot.time.season) {
+        mutableStateOf<Season?>(snapshot.time.season)
+    }
+
     LandscapeModalShell(
         title = stringResource(R.string.market_title),
-        subtitle = "Gold: ${snapshot.gold} G • Pack Tier ${snapshot.backpackTier + 1}/3",
+        subtitle = "Gold: ${snapshot.gold} G • ${snapshot.time.season.displayName} • Pack Tier ${snapshot.backpackTier + 1}/3",
         onDismiss = onDismiss,
     ) {
         Row(modifier = Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            LazyColumn(modifier = Modifier.weight(1.2f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(modifier = Modifier.weight(1.25f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     val upgradeCost = when (snapshot.backpackTier) {
                         0 -> 2000
@@ -101,7 +110,29 @@ internal fun MarketModal(
                         }
                     }
                 }
-                items(ItemDatabase.marketItems(), key = { it.id }) { item ->
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = seasonFilter == null,
+                            onClick = { seasonFilter = null },
+                            label = { Text("All") },
+                            modifier = Modifier.height(48.dp),
+                        )
+                        listOf(
+                            com.example.domain.Season.SPRING,
+                            com.example.domain.Season.SUMMER,
+                            com.example.domain.Season.AUTUMN,
+                        ).forEach { s ->
+                            FilterChip(
+                                selected = seasonFilter == s,
+                                onClick = { seasonFilter = s },
+                                label = { Text(s.displayName) },
+                                modifier = Modifier.height(48.dp),
+                            )
+                        }
+                    }
+                }
+                items(ItemDatabase.marketItems(seasonFilter), key = { it.id }) { item ->
                     Surface(
                         color = WarmWoodSurface,
                         shape = RoundedCornerShape(10.dp),
@@ -171,6 +202,10 @@ internal fun MarketModal(
                     }
                 } else {
                     items(sellable, key = { it.first.slotIndex }) { (slot, def) ->
+                        val unitSell = if (def.category == ItemCategory.CROP) {
+                            (def.basePrice * slot.quality.priceMultiplier).toInt().coerceAtLeast(1)
+                        } else def.basePrice
+                        val badge = if (slot.quality.badgeShort.isNotEmpty()) " ${slot.quality.badgeShort}" else ""
                         Surface(
                             color = WarmWoodSurface,
                             shape = RoundedCornerShape(10.dp),
@@ -181,12 +216,12 @@ internal fun MarketModal(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("${def.name} (x${slot.quantity})", color = ParchmentLight, modifier = Modifier.weight(1f))
+                                Text("${def.name}$badge (x${slot.quantity})", color = ParchmentLight, modifier = Modifier.weight(1f))
                                 OutlinedButton(
                                     onClick = { onSellSlot(slot.slotIndex) },
                                     modifier = Modifier.height(48.dp),
                                 ) {
-                                    Text("Sell +${def.basePrice}G", color = HarvestGold)
+                                    Text("Sell +${unitSell}G", color = HarvestGold)
                                 }
                             }
                         }

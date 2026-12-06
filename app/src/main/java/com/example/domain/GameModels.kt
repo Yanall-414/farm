@@ -13,19 +13,28 @@ enum class Season(val displayName: String) {
     }
 }
 
-enum class WeatherType(val displayName: String) {
+enum class WeatherType(val displayName: String, val autoWaters: Boolean = false) {
     SUNNY("Sunny"),
     CLOUDY("Cloudy"),
-    RAINY("Rainy"),
-    WINDY("Windy");
+    RAINY("Rainy", autoWaters = true),
+    WINDY("Windy"),
+    THUNDERSTORM("Storm", autoWaters = true),
+    HEATWAVE("Heatwave"),
+    SNOW("Snow"),
+    BLIZZARD("Blizzard"),
+    FREEZING_CLEAR("Freezing");
 
     companion object {
         fun fromRaw(raw: String?): WeatherType = entries.firstOrNull { it.name == raw } ?: SUNNY
     }
 }
 
-enum class ZoneId(val displayName: String) {
-    HOMESTEAD("The Homestead");
+enum class ZoneId(val displayName: String, val ambientTempOffsetC: Float) {
+    HOMESTEAD("The Homestead", 0f),
+    WILLOW_TOWN("Willow Town", 0.5f),
+    MISTY_WOODS("Misty Woods", -2.5f),
+    NORTHERN_PEAKS("Northern Peaks", -11.5f),
+    CAVERN("Deep Cavern", -4.0f);
 
     companion object {
         fun fromRaw(raw: String?): ZoneId = entries.firstOrNull { it.name == raw } ?: HOMESTEAD
@@ -33,11 +42,11 @@ enum class ZoneId(val displayName: String) {
 }
 
 enum class ItemCategory {
-    TOOL, SEED, CROP, RESOURCE, FOOD, DRINK, GEAR, CAMPING
+    TOOL, SEED, SAPLING, FERTILIZER, CROP, RESOURCE, FOOD, DRINK, GEAR, CAMPING, WEAPON
 }
 
 enum class ToolType {
-    HOE, WATERING_CAN, AXE, PICKAXE, SCYTHE, CANTEEN, LANTERN
+    HOE, WATERING_CAN, AXE, PICKAXE, SCYTHE, CANTEEN, LANTERN, WEAPON, BOW
 }
 
 enum class ToolTier(
@@ -53,8 +62,38 @@ enum class ToolTier(
     GOLD(4, "Gold", 0.52f, 100),
     IRIDIUM(5, "Iridium", 0.44f, 999);
 
+    fun nextTier(): ToolTier? = entries.firstOrNull { it.level == level + 1 }
+
+    fun aoeOffsets(tool: ToolType, yawDeg: Float): List<Pair<Int, Int>> {
+        if (tool == ToolType.SCYTHE) {
+            val r = when (this) {
+                PRIMITIVE -> 0
+                COPPER, IRON -> 1
+                SILVER, GOLD -> 2
+                IRIDIUM -> 3
+            }
+            return (-r..r).flatMap { dx -> (-r..r).map { dz -> dx to dz } }
+        }
+        val rad = Math.toRadians(yawDeg.toDouble())
+        val fx = kotlin.math.sin(rad)
+        val fz = kotlin.math.cos(rad)
+        val stepX = if (abs(fx) >= abs(fz)) (if (fx >= 0) 1 else -1) else 0
+        val stepZ = if (abs(fz) > abs(fx)) (if (fz >= 0) 1 else -1) else 0
+        val sideX = -stepZ
+        val sideZ = stepX
+        return when (this) {
+            PRIMITIVE -> listOf(0 to 0)
+            COPPER -> (0..2).map { i -> stepX * i to stepZ * i } // 1x3
+            IRON -> (0..4).map { i -> stepX * i to stepZ * i } // 1x5
+            SILVER -> (-1..1).flatMap { s -> (0..2).map { f -> stepX * f + sideX * s to stepZ * f + sideZ * s } } // 3x3
+            GOLD -> (-1..1).flatMap { s -> (0..5).map { f -> stepX * f + sideX * s to stepZ * f + sideZ * s } } // 3x6
+            IRIDIUM -> (-2..3).flatMap { s -> (0..5).map { f -> stepX * f + sideX * s to stepZ * f + sideZ * s } } // 6x6
+        }
+    }
+
     companion object {
         fun fromLevel(level: Int): ToolTier = entries.firstOrNull { it.level == level } ?: PRIMITIVE
+        fun fromRaw(raw: String?): ToolTier = entries.firstOrNull { it.name == raw } ?: PRIMITIVE
     }
 }
 
@@ -80,50 +119,74 @@ enum class TargetFpsMode(val displayName: String, val targetHz: Float) {
 }
 
 enum class AudioCue {
-    AXE_WOOD,
-    PICK_ORE,
-    HOE_TILL,
-    WATER_SPLASH,
-    AUTO_SIP,
-    STOMACH_GROWL,
-    LOW_STAMINA_BREATH,
-    FOOTSTEP_GRASS,
-    FOOTSTEP_STONE,
-    COIN_TRADE,
-    UI_TAP,
-    MONSTER_HIT,
-    FISH_SPLASH,
-    TENT_PITCH,
-    CAMPFIRE_LIGHT,
-    SLEEP_CHIME,
-    MUSIC_FARM,
-    MUSIC_CAVE,
-    MUSIC_TENSION,
+    AXE_WOOD, PICK_ORE, HOE_TILL, WATER_SPLASH, AUTO_SIP, STOMACH_GROWL,
+    LOW_STAMINA_BREATH, FOOTSTEP_GRASS, FOOTSTEP_STONE, COIN_TRADE, UI_TAP,
+    MONSTER_HIT, FISH_SPLASH, TENT_PITCH, CAMPFIRE_LIGHT, SLEEP_CHIME,
+    MUSIC_FARM, MUSIC_CAVE, MUSIC_TENSION,
 }
 
 enum class CameraMode {
-    ORBIT,
-    GRID_MODE,
+    ORBIT, GRID_MODE,
 }
 
 enum class HudModal {
-    NONE,
-    BAG,
-    CRAFT,
-    MARKET,
-    SETTINGS,
-    SLEEP_PROMPT,
-    CLINIC_REPORT,
+    NONE, BAG, CRAFT, MARKET, SETTINGS, SLEEP_PROMPT, CLINIC_REPORT,
+    WORLD_MAP, SMITHY, CAVERN_ELEVATOR, SMELTER,
 }
 
 enum class NodeKind {
-    OAK_TREE,
-    PINE_TREE,
-    STONE_BOULDER,
-    COPPER_NODE,
-    WILD_BERRY_BUSH,
-    CAMPFIRE,
-    TENT,
+    OAK_TREE, PINE_TREE, HARDWOOD_MAPLE,
+    STONE_BOULDER, COPPER_NODE, CAVE_ROCK, CAVE_LADDER,
+    WILD_BERRY_BUSH, CAMPFIRE, TENT, LIGHTNING_ROD, FURNACE,
+    WILD_FLOWER, MEDICINAL_HERB, EDIBLE_MUSHROOM, TOXIC_MUSHROOM,
+    RUIN_PILLAR, PORTAL_GATE, GARRICK_ANVIL,
+}
+
+enum class MonsterKind {
+    GREEN_SLIME, CAVE_BUG, ICE_BAT, SKELETON, BLUE_SLIME,
+    SHADOW_GHOST, FIRE_BAT, STONE_GOLEM, MINI_DRAGON, CAVE_MUMMY, GOLDEN_SLIME,
+}
+
+data class MonsterEntity(
+    val id: String,
+    val kind: MonsterKind,
+    val x: Float,
+    val z: Float,
+    val yawDeg: Float = 0f,
+    val hp: Int,
+    val maxHp: Int,
+    val attackCooldownSec: Float = 0f,
+    val hitFlashSec: Float = 0f,
+) {
+    val isAlive: Boolean get() = hp > 0
+}
+
+data class ProjectileArrow(
+    val id: Long,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val vx: Float,
+    val vz: Float,
+    val damage: Int,
+    val lifeSec: Float = 1.6f,
+)
+
+data class ToolUpgradeJob(
+    val toolType: ToolType,
+    val targetTier: ToolTier,
+    val completeAbsDay: Int,
+)
+
+data class ActiveSmelter(
+    val nodeId: String,
+    val recipeId: String,
+    val outputItemId: String,
+    val startTotalGameMinutes: Float,
+    val durationGameMinutes: Float,
+) {
+    fun isReady(nowTotalGameMinutes: Float): Boolean =
+        nowTotalGameMinutes >= startTotalGameMinutes + durationGameMinutes
 }
 
 data class VitalEffects(
@@ -133,6 +196,8 @@ data class VitalEffects(
     val thirstDelta: Float = 0f,
     val tempDeltaC: Float = 0f,
     val causesSickness: Boolean = false,
+    val curesSickness: Boolean = false,
+    val grantsMiningBuff: Boolean = false,
 )
 
 data class ItemDef(
@@ -152,6 +217,10 @@ data class ItemDef(
     val seedCropId: String? = null,
     val growthDays: Int = 0,
     val maxCharges: Int = 0,
+    val weaponMinDmg: Int = 0,
+    val weaponMaxDmg: Int = 0,
+    val weaponRange: Float = 2.4f,
+    val armorTierGranted: Int = 0,
 )
 
 data class InventorySlot(
@@ -160,6 +229,7 @@ data class InventorySlot(
     val quantity: Int = 0,
     val fillCharges: Int = 0,
     val maxCharges: Int = 0,
+    val quality: CropQuality = CropQuality.NORMAL,
 )
 
 data class VitalsState(
@@ -173,6 +243,7 @@ data class VitalsState(
     val ambientTempC: Float = 22.0f,
     val sicknessRemainingMinutes: Float = 0f,
     val deepSleepBuff: Boolean = false,
+    val miningSpeedBuff: Boolean = false,
 ) {
     val isSatiated: Boolean get() = hunger > 80f
     val isHungerLow: Boolean get() = hunger < 25f
@@ -197,10 +268,12 @@ data class TimeState(
     val year: Int = 1,
     val season: Season = Season.SPRING,
     val day: Int = 1,
-    val minuteOfDay: Float = 360f, // 06:00 AM
+    val minuteOfDay: Float = 360f,
     val weather: WeatherType = WeatherType.SUNNY,
 ) {
     val normalizedDayClock: Float get() = ((minuteOfDay % 1440f) / 1440f).coerceIn(0f, 1f)
+    val totalAbsoluteDay: Int get() = (year - 1) * 112 + season.ordinal * 28 + day
+    val totalGameMinutes: Float get() = totalAbsoluteDay * 1440f + minuteOfDay
 
     fun formattedClock(): String {
         val totalMin = (minuteOfDay.toInt() % 1440 + 1440) % 1440
@@ -216,7 +289,6 @@ data class TimeState(
     }
 
     fun daylightFactor(): Float {
-        // 06:00 (360) sunrise, 12:30 (750) peak, 19:30 (1170) sunset, 21:00..05:00 night
         val m = minuteOfDay % 1440f
         return when {
             m < 300f -> 0.08f
@@ -229,19 +301,23 @@ data class TimeState(
 }
 
 data class FarmTileState(
-    val gx: Int,
-    val gz: Int,
-    val tilled: Boolean = false,
-    val watered: Boolean = false,
-    val seedId: String? = null,
-    val growthDays: Int = 0,
-    val maxGrowthDays: Int = 4,
-    val readyToHarvest: Boolean = false,
+    val gx: Int, val gz: Int,
+    val tilled: Boolean = false, val watered: Boolean = false, val frozen: Boolean = false,
+    val seedId: String? = null, val fertilizer: FertilizerType = FertilizerType.NONE,
+    val growthDays: Int = 0, val maxGrowthDays: Int = 4,
+    val readyToHarvest: Boolean = false, val isGiant: Boolean = false,
 ) {
     val key: String get() = "${gx}_$gz"
     val growthProgress: Float
         get() = if (seedId == null || maxGrowthDays <= 0) 0f
         else (growthDays.toFloat() / maxGrowthDays.toFloat()).coerceIn(0f, 1f)
+}
+
+data class FruitTreeState(
+    val id: String, val saplingId: String, val gx: Int, val gz: Int,
+    val ageDays: Int = 0, val fruitReady: Boolean = false,
+) {
+    val isMature: Boolean get() = ageDays >= 28
 }
 
 data class WorldNode(
@@ -253,15 +329,16 @@ data class WorldNode(
     val maxHp: Int,
     val scale: Float = 1f,
     val respawnDay: Int = 0,
+    val batteryReady: Boolean = false,
+    val hasTapper: Boolean = false,
+    val tapperReadyAbsDay: Int = 0,
+    val oreVariant: String = "",
+    val portalTarget: String = "",
 ) {
     val isActive: Boolean get() = hp > 0
 }
 
-data class LostItemEntry(
-    val itemId: String,
-    val quantity: Int,
-    val recoveryCostGold: Int,
-)
+data class LostItemEntry(val itemId: String, val quantity: Int, val recoveryCostGold: Int)
 
 data class CraftingRecipe(
     val id: String,
@@ -274,35 +351,23 @@ data class CraftingRecipe(
 
 data class FloatingIndicator(
     val id: Long,
-    val worldX: Float,
-    val worldY: Float,
-    val worldZ: Float,
-    val text: String,
-    val colorArgb: Long,
-    val ageSec: Float = 0f,
+    val worldX: Float, val worldY: Float, val worldZ: Float,
+    val text: String, val colorArgb: Long, val ageSec: Float = 0f,
 )
 
 data class GameSettings(
     val graphicsQuality: GraphicsQuality = GraphicsQuality.HIGH,
     val targetFpsMode: TargetFpsMode = TargetFpsMode.UNLIMITED,
-    val masterVolume: Float = 0.85f,
-    val sfxVolume: Float = 0.90f,
-    val musicVolume: Float = 0.55f,
+    val masterVolume: Float = 0.85f, val sfxVolume: Float = 0.90f, val musicVolume: Float = 0.55f,
     val hapticsEnabled: Boolean = true,
 )
 
 data class ContextualAction(
-    val label: String,
-    val enabled: Boolean,
-    val targetKind: String,
-    val targetId: String = "",
+    val label: String, val enabled: Boolean, val targetKind: String, val targetId: String = "",
 )
 
 data class ClinicIncidentReport(
-    val title: String,
-    val summary: String,
-    val goldLost: Int,
-    val recoveredNote: String,
+    val title: String, val summary: String, val goldLost: Int, val recoveredNote: String,
 )
 
 data class GameStateSnapshot(
@@ -310,18 +375,32 @@ data class GameStateSnapshot(
     val time: TimeState = TimeState(),
     val vitals: VitalsState = VitalsState(),
     val activeZone: ZoneId = ZoneId.HOMESTEAD,
+    val cavernFloor: Int = 0,
+    val unlockedElevatorFloor: Int = 0,
     val playerX: Float = -4.0f,
     val playerZ: Float = -6.0f,
     val playerYawDeg: Float = 0f,
     val isMoving: Boolean = false,
     val isSprinting: Boolean = false,
-    val backpackTier: Int = 0, // 0=30 slots/100kg, 1=40/150kg, 2=50/250kg
+    val backpackTier: Int = 0,
+    val armorTier: Int = 0,
     val activeHotbarIndex: Int = 0,
     val slots: List<InventorySlot> = emptyList(),
     val farmTiles: Map<String, FarmTileState> = emptyMap(),
+    val fruitTrees: List<FruitTreeState> = emptyList(),
     val worldNodes: List<WorldNode> = emptyList(),
+    val explorationNodes: Map<ZoneId, List<WorldNode>> = emptyMap(),
+    val cavernNodes: List<WorldNode> = emptyList(),
+    val activeMonsters: List<MonsterEntity> = emptyList(),
+    val activeArrows: List<ProjectileArrow> = emptyList(),
+    val activeSmelters: List<ActiveSmelter> = emptyList(),
+    val pendingToolUpgrade: ToolUpgradeJob? = null,
+    val activeSmelterNodeId: String? = null,
     val lostAndFound: List<LostItemEntry> = emptyList(),
     val shippingBinGoldPending: Int = 0,
+    val riverIceBroken: Boolean = false,
+    val snowCoverAmount: Float = 0f,
+    val inHotSprings: Boolean = false,
     val toolTiers: Map<ToolType, ToolTier> = mapOf(
         ToolType.HOE to ToolTier.PRIMITIVE,
         ToolType.WATERING_CAN to ToolTier.PRIMITIVE,
@@ -351,12 +430,31 @@ data class GameStateSnapshot(
         }
     val selectedSlot: InventorySlot? get() = slots.getOrNull(activeHotbarIndex)
     val selectedItemDef: ItemDef? get() = selectedSlot?.itemId?.let { ItemDatabase.get(it) }
+    val armorReductionFraction: Float
+        get() = when (armorTier) {
+            1 -> 0.15f
+            2 -> 0.30f
+            3 -> 0.50f
+            else -> 0f
+        }
     val isClockPaused: Boolean
-        get() = activeModal == HudModal.BAG ||
-            activeModal == HudModal.CRAFT ||
-            activeModal == HudModal.MARKET ||
-            activeModal == HudModal.SETTINGS ||
-            activeModal == HudModal.CLINIC_REPORT
+        get() = activeModal in setOf(
+            HudModal.BAG, HudModal.CRAFT, HudModal.MARKET, HudModal.SETTINGS,
+            HudModal.CLINIC_REPORT, HudModal.SMITHY, HudModal.CAVERN_ELEVATOR,
+            HudModal.WORLD_MAP, HudModal.SMELTER,
+        )
+
+    fun nodesForActiveZone(): List<WorldNode> = when (activeZone) {
+        ZoneId.HOMESTEAD -> worldNodes
+        ZoneId.CAVERN -> cavernNodes
+        else -> explorationNodes[activeZone].orEmpty()
+    }
+
+    fun withActiveZoneNodes(updated: List<WorldNode>): GameStateSnapshot = when (activeZone) {
+        ZoneId.HOMESTEAD -> copy(worldNodes = updated)
+        ZoneId.CAVERN -> copy(cavernNodes = updated)
+        else -> copy(explorationNodes = explorationNodes + (activeZone to updated))
+    }
 
     fun distanceTo(x: Float, z: Float): Float {
         val dx = abs(playerX - x)

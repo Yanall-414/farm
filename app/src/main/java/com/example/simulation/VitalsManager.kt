@@ -1,10 +1,12 @@
 package com.example.simulation
 
 import com.example.domain.AudioCue
+import com.example.domain.Season
 import com.example.domain.TimeState
 import com.example.domain.ToolTier
 import com.example.domain.VitalsState
 import com.example.domain.WeatherType
+import com.example.domain.ZoneId
 import kotlin.math.sin
 
 class VitalsManager {
@@ -31,6 +33,11 @@ class VitalsManager {
         isEncumbered: Boolean,
         nearCampfire: Boolean,
         lanternLit: Boolean,
+        zone: ZoneId = ZoneId.HOMESTEAD,
+        cavernFloor: Int = 0,
+        armorTier: Int = 0,
+        inHotSprings: Boolean = false,
+        hasInsulatedFlask: Boolean = false,
         tryConsumeAutoSip: () -> Boolean,
     ): TickResult {
         if (realDeltaSec <= 0f) return TickResult(current)
@@ -44,20 +51,47 @@ class VitalsManager {
         var autoSipHappened = false
         var message: String? = null
 
-        // 1. Ambient & Body Temperature Calculation
         val clockRad = ((time.minuteOfDay - 540f) / 1440f) * (Math.PI.toFloat() * 2f)
-        var ambient = 20.5f + sin(clockRad) * 6.5f // ~14°C pre-dawn up to ~27°C afternoon
-        if (time.weather == WeatherType.RAINY || time.weather == WeatherType.WINDY) {
-            ambient -= 3.2f
+        val seasonBase = when (time.season) {
+            Season.SPRING -> 20.5f
+            Season.SUMMER -> 27.5f
+            Season.AUTUMN -> 15.5f
+            Season.WINTER -> -1.5f
         }
-        var targetBodyTemp = ambient + 2.5f
+        var ambient = if (zone == ZoneId.CAVERN) {
+            when {
+                cavernFloor >= 46 -> 41.5f // Volcanic Gold & Lava Depths
+                cavernFloor in 16..30 -> 6.5f // Frozen Iron Caverns
+                else -> 16.5f
+            }
+        } else {
+            seasonBase + sin(clockRad) * 6.5f + zone.ambientTempOffsetC + when (time.weather) {
+                WeatherType.RAINY, WeatherType.WINDY -> -3.2f
+                WeatherType.THUNDERSTORM -> -4.5f
+                WeatherType.HEATWAVE -> 7.5f
+                WeatherType.SNOW, WeatherType.FREEZING_CLEAR -> -5.5f
+                WeatherType.BLIZZARD -> -9.5f
+                else -> 0f
+            }
+        }
+
+        val armorColdProtection = when (armorTier) {
+            1 -> 5.0f
+            2 -> 3.0f
+            3 -> 4.0f
+            else -> 0f
+        }
+        var targetBodyTemp = ambient + 2.5f + (if (ambient < 15f) armorColdProtection else 0f)
+        if (time.season == Season.WINTER && !nearCampfire && !lanternLit && zone != ZoneId.CAVERN) {
+            targetBodyTemp -= 2.0f
+        }
         if (nearCampfire) targetBodyTemp += 14.0f
         if (lanternLit) targetBodyTemp += 3.0f
+        if (inHotSprings) targetBodyTemp = 34.0f
         if (isSprinting) targetBodyTemp += 1.5f
-        // Clothing baseline keeps comfort in mild daytime, campfire helps at chilly nights
+        if (hasInsulatedFlask && targetBodyTemp > 38f) targetBodyTemp -= 3.0f
         val newBodyTemp = current.bodyTempC + (targetBodyTemp - current.bodyTempC) * (realDeltaSec * 0.25f).coerceIn(0f, 1f)
 
-        // 2. Hunger (-2.5 / in-game hr baseline)
         val hungerDrainRate = 2.5f + (if (newBodyTemp < 15f) 0.6f else 0f) + (if (isSprinting) 0.4f else 0f)
         val wasHungerLow = current.isHungerLow
         val newHunger = (current.hunger - hungerDrainRate * inGameHours).coerceIn(0f, 100f)
@@ -67,24 +101,24 @@ class VitalsManager {
             message = "Your stomach growls — eat soon!"
         }
 
-        // 3. Thirst (-3.5 / in-game hr baseline) + Smart Auto-Sip (<20%)
-        val thirstDrainRate = 3.5f + (if (ambient > 26f) 0.7f else 0f) + (if (isSprinting) 0.6f else 0f)
-        var newThirst = (current.thirst - thirstDrainRate * inGameHours).coerceIn(0f, 100f)
+        val baseThirstDrain = 3.5f + (if (ambient > 26f) 0.7f else 0f) + (if (isSprinting) 0.6f else 0f)
+        val weatherThirstMult = if (time.weather == WeatherType.HEATWAVE && zone != ZoneId.CAVERN) 2.0f else 1.0f
+        val flaskMult = if (hasInsulatedFlask) 0.85f else 1.0f
+        var newThirst = (current.thirst - baseThirstDrain * weatherThirstMult * flaskMult * inGameHours).coerceIn(0f, 100f)
         if (newThirst < 20f && tryConsumeAutoSip()) {
             newThirst = (newThirst + 35f).coerceAtMost(100f)
             cues += AudioCue.AUTO_SIP
             autoSipHappened = true
-            message = "Auto-Sip from Water Canteen (+35% Hydration)"
+            message = "Auto-Sip triggered (+35% Hydration)"
         }
 
-        // 4. Sickness timer & Stamina drain/regen
         val newSickness = (current.sicknessRemainingMinutes - inGameMinutes).coerceAtLeast(0f)
         var newStamina = current.stamina
         if (isSprinting) {
             val sprintDrainPerSec = if (isEncumbered) 3.6f else 1.8f
             newStamina = (newStamina - sprintDrainPerSec * realDeltaSec).coerceIn(0f, current.maxStamina)
         } else {
-            val regen = current.passiveStaminaRegenPerInGameHour * inGameHours
+            val regen = current.passiveStaminaRegenPerInGameHour * inGameHours + (if (inHotSprings) 16f * realDeltaSec else 0f)
             newStamina = (newStamina + regen).coerceIn(0f, current.maxStamina)
         }
 
@@ -93,17 +127,14 @@ class VitalsManager {
             lowStaminaCueCooldown = 25f
         }
 
-        // 5. HP penalties every 10 in-game minutes when Hunger == 0, Thirst == 0, or extreme Temp
-        var newHp = current.hp
+        var newHp = current.hp + (if (inHotSprings) 10f * realDeltaSec else 0f)
         if (newHunger <= 0f) {
             tenMinHungerAccumulator += inGameMinutes
             if (tenMinHungerAccumulator >= 10f) {
                 tenMinHungerAccumulator -= 10f
                 newHp -= 2f
             }
-        } else {
-            tenMinHungerAccumulator = 0f
-        }
+        } else tenMinHungerAccumulator = 0f
 
         if (newThirst <= 0f) {
             tenMinThirstAccumulator += inGameMinutes
@@ -111,19 +142,15 @@ class VitalsManager {
                 tenMinThirstAccumulator -= 10f
                 newHp -= 3f
             }
-        } else {
-            tenMinThirstAccumulator = 0f
-        }
+        } else tenMinThirstAccumulator = 0f
 
-        if (newBodyTemp < 15f || newBodyTemp > 40f) {
+        if ((newBodyTemp < 15f || newBodyTemp > 40f) && !inHotSprings) {
             tenMinTempAccumulator += inGameMinutes
             if (tenMinTempAccumulator >= 10f) {
                 tenMinTempAccumulator -= 10f
                 newHp -= 2.5f
             }
-        } else {
-            tenMinTempAccumulator = 0f
-        }
+        } else tenMinTempAccumulator = 0f
 
         newHp = newHp.coerceIn(0f, current.maxHp)
         val updated = current.copy(
@@ -145,9 +172,10 @@ class VitalsManager {
         )
     }
 
-    fun spendToolStamina(current: VitalsState, tier: ToolTier): Pair<VitalsState, Boolean> {
+    fun spendToolStamina(current: VitalsState, tier: ToolTier, isMining: Boolean = false): Pair<VitalsState, Boolean> {
         val effMult = if (current.deepSleepBuff) 0.85f else 1.0f
-        val cost = 4.0f * tier.staminaMultiplier * effMult
+        val mineMult = if (isMining && current.miningSpeedBuff) 0.85f else 1.0f
+        val cost = 4.0f * tier.staminaMultiplier * effMult * mineMult
         val next = (current.stamina - cost).coerceAtLeast(0f)
         return current.copy(stamina = next) to (next <= 0f)
     }

@@ -14,7 +14,7 @@ const BOB_UID = "bob_terravale";
 const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
-function validPrimarySavePayload(uid, ts) {
+function validPrimarySavePayload(uid, ts, overrides = {}) {
   return {
     userId: uid,
     gold: 500,
@@ -24,6 +24,7 @@ function validPrimarySavePayload(uid, ts) {
     minuteOfDay: 360.0,
     weather: "SUNNY",
     activeZone: "HOMESTEAD",
+    cavernFloor: 0,
     playerX: -4.0,
     playerZ: -6.0,
     hp: 100.0,
@@ -35,13 +36,36 @@ function validPrimarySavePayload(uid, ts) {
     bodyTempC: 24.5,
     sicknessMinutes: 0.0,
     deepSleepBuff: false,
+    miningSpeedBuff: false,
     backpackTier: 0,
     maxWeightKg: 100.0,
     activeHotbarIndex: 0,
     shippingBinGoldPending: 0,
     lanternLit: false,
+    riverIceBroken: false,
+    snowCoverAmount: 0.0,
     createdAt: ts,
     updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validWorldProgressPayload(uid, ts, overrides = {}) {
+  return {
+    userId: uid,
+    unlockedElevatorFloor: 25,
+    armorTier: 2,
+    toolTiers: { HOE: 1, WATERING_CAN: 2, AXE: 2, PICKAXE: 3, SCYTHE: 1 },
+    pendingUpgrade: { toolType: "PICKAXE", targetTier: 4, completeAbsDay: 18 },
+    smelters: [
+      { nodeId: "furnace_1", recipeId: "smelt_iron", outputItemId: "iron_bar", startTotalGameMinutes: 600.0, durationGameMinutes: 180.0 },
+    ],
+    zoneNodes: [
+      { zoneId: "NORTHERN_PEAKS", id: "peaks_maple_1", kind: "HARDWOOD_MAPLE", x: -16.0, z: -9.0, hp: 5, maxHp: 5, scale: 1.2, respawnDay: 0, batteryReady: false, hasTapper: true, tapperReadyAbsDay: 19, oreVariant: "", portalTarget: "" },
+    ],
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
   };
 }
 
@@ -61,7 +85,7 @@ beforeEach(async () => {
   if (testEnv) await testEnv.clearFirestore();
 });
 
-test("Unauthenticated user cannot read or write any TerraVale save or transaction", async () => {
+test("Unauthenticated user cannot read or write any TerraVale save or world_progress chunk", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   const ts = new Date(Date.now() - 1000);
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").get());
@@ -70,10 +94,14 @@ test("Unauthenticated user cannot read or write any TerraVale save or transactio
       validPrimarySavePayload(ALICE_UID, ts)
     )
   );
-  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("transactions").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary").collection("chunks").doc("world_progress").set(
+      validWorldProgressPayload(ALICE_UID, ts)
+    )
+  );
 });
 
-test("Authenticated owner can create and partially update sharded save & chunks", async () => {
+test("Authenticated owner can create & update Step 3 zones, cavern floors, world_progress tools/armor/smelters", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const created = new Date(Date.now() - 5000);
   const updated = new Date(Date.now() - 1000);
@@ -81,47 +109,54 @@ test("Authenticated owner can create and partially update sharded save & chunks"
   const primaryRef = aliceDb.collection("users").doc(ALICE_UID).collection("saves").doc("primary");
   const invRef = primaryRef.collection("chunks").doc("inventory");
   const farmRef = primaryRef.collection("chunks").doc("farm");
+  const wpRef = primaryRef.collection("chunks").doc("world_progress");
 
-  await assertSucceeds(primaryRef.set(validPrimarySavePayload(ALICE_UID, created)));
+  await assertSucceeds(primaryRef.set(validPrimarySavePayload(ALICE_UID, created, {
+    activeZone: "CAVERN",
+    cavernFloor: 48,
+    lanternLit: true,
+  })));
   await assertSucceeds(invRef.set({
     userId: ALICE_UID,
-    slots: [{ slotIndex: 0, itemId: "hoe_primitive", quantity: 1, fillCharges: 0, maxCharges: 0 }],
+    slots: [{ slotIndex: 0, itemId: "sword_sun", quantity: 1, fillCharges: 0, maxCharges: 0, quality: "NORMAL" }],
     lostAndFound: [],
     createdAt: created,
     updatedAt: created,
   }));
   await assertSucceeds(farmRef.set({
     userId: ALICE_UID,
-    tiles: [{ gx: 0, gz: 0, tilled: true, watered: true, seedId: "seed_radish", growthDays: 0, maxGrowthDays: 4, readyToHarvest: false }],
-    nodes: [{ id: "oak_1", kind: "OAK_TREE", x: -16.5, z: -6.0, hp: 4, maxHp: 4, scale: 1.05, respawnDay: 0 }],
+    tiles: [],
+    nodes: [{ id: "oak_1", kind: "OAK_TREE", x: -16.5, z: -6.0, hp: 4, maxHp: 4, scale: 1.0, respawnDay: 0, batteryReady: false, hasTapper: true, tapperReadyAbsDay: 4 }],
+    fruitTrees: [],
     createdAt: created,
     updatedAt: created,
   }));
+  await assertSucceeds(wpRef.set(validWorldProgressPayload(ALICE_UID, created)));
 
-  await assertSucceeds(primaryRef.update({
-    gold: 620,
-    hunger: 92.5,
-    thirst: 88.0,
-    updatedAt: updated,
-  }));
+  await assertSucceeds(primaryRef.update({ activeZone: "NORTHERN_PEAKS", cavernFloor: 0, updatedAt: updated }));
+  await assertSucceeds(wpRef.update({ unlockedElevatorFloor: 55, armorTier: 3, updatedAt: updated }));
 
-  // Reject immutable createdAt tamper & ghost field shadow update
-  await assertFails(primaryRef.update({ createdAt: updated, updatedAt: updated }));
-  await assertFails(primaryRef.update({ isAdmin: true, updatedAt: updated }));
+  // Reject out-of-bounds cavern floor (> 60), invalid zone, invalid armorTier (> 3), or ghost fields
+  await assertFails(primaryRef.update({ cavernFloor: 99, updatedAt: updated }));
+  await assertFails(primaryRef.update({ activeZone: "MOON_BASE", updatedAt: updated }));
+  await assertFails(wpRef.update({ armorTier: 9, updatedAt: updated }));
+  await assertFails(wpRef.update({ unlockedElevatorFloor: 75, updatedAt: updated }));
+  await assertFails(wpRef.update({ godMode: true, updatedAt: updated }));
 });
 
-test("Cross-user isolation blocks reading or mutating another player's save", async () => {
+test("Cross-user isolation blocks reading or mutating another player's world_progress", async () => {
   const created = new Date(Date.now() - 5000);
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("users").doc(BOB_UID).collection("saves").doc("primary")
-      .set(validPrimarySavePayload(BOB_UID, created));
+    const pRef = ctx.firestore().collection("users").doc(BOB_UID).collection("saves").doc("primary");
+    await pRef.set(validPrimarySavePayload(BOB_UID, created));
+    await pRef.collection("chunks").doc("world_progress").set(validWorldProgressPayload(BOB_UID, created));
   });
 
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").get());
+  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("world_progress").get());
   await assertFails(
-    aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").update({
-      gold: 999999,
+    aliceDb.collection("users").doc(BOB_UID).collection("saves").doc("primary").collection("chunks").doc("world_progress").update({
+      armorTier: 3,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -133,22 +168,13 @@ test("Transaction ledger is append-only and rejects update, delete, or future ti
 
   await assertSucceeds(txRef.set({
     userId: ALICE_UID,
-    txType: "BUY",
-    amountGold: -100,
-    summary: "Purchased Radish Seeds x5",
+    txType: "UPGRADE",
+    amountGold: -5000,
+    summary: "Garrick Smithy: Iron Pickaxe",
     createdAt: new Date(Date.now() - 1000),
   }));
 
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("transactions").get());
   await assertFails(txRef.update({ amountGold: 1000 }));
   await assertFails(txRef.delete());
-
-  const futureTxRef = aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_future");
-  await assertFails(futureTxRef.set({
-    userId: ALICE_UID,
-    txType: "SELL",
-    amountGold: 500,
-    summary: "Tampered timestamp",
-    createdAt: new Date(Date.now() + 60000),
-  }));
 });

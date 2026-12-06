@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Backpack
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Thermostat
@@ -46,6 +47,7 @@ import com.example.R
 import com.example.domain.FloatingIndicator
 import com.example.domain.GameStateSnapshot
 import com.example.domain.HudModal
+import com.example.domain.ZoneId
 import com.example.ui.theme.AmethystGlow
 import com.example.ui.theme.CoralCrimson
 import com.example.ui.theme.CrystalCyan
@@ -69,6 +71,7 @@ fun GameHud(
     onSelectHotbar: (Int) -> Unit,
     onPrimaryAction: () -> Unit,
     onToggleSprint: () -> Unit,
+    onToggleLockOn: () -> Unit,
     onOpenModal: (HudModal) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
@@ -152,6 +155,7 @@ fun GameHud(
                     snapshot = snapshot,
                     onPrimaryAction = onPrimaryAction,
                     onToggleSprint = onToggleSprint,
+                    onToggleLockOn = onToggleLockOn,
                     onZoomChange = onZoomChange,
                 )
             }
@@ -168,6 +172,10 @@ private fun VitalsCluster(snapshot: GameStateSnapshot) {
         modifier = Modifier.border(1.dp, OutlineEarth, RoundedCornerShape(14.dp)),
     ) {
         Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            val zoneTitle = if (snapshot.activeZone == ZoneId.CAVERN) "Cavern • F-${snapshot.cavernFloor}" else snapshot.activeZone.displayName
+            val armorTxt = if (snapshot.armorTier > 0) " • Armor -${(snapshot.armorReductionFraction * 100).toInt()}%" else ""
+            Text("$zoneTitle$armorTxt", style = MaterialTheme.typography.labelSmall, color = HarvestGold)
+            Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 VitalBar(stringResource(R.string.vital_hp), v.hp / v.maxHp, CoralCrimson)
                 VitalBar(stringResource(R.string.vital_stamina), v.stamina / v.maxStamina, StaminaAmber)
@@ -199,11 +207,13 @@ private fun VitalsCluster(snapshot: GameStateSnapshot) {
                 }
             }
             val badges = buildList {
+                if (snapshot.inHotSprings) add("Hot Springs +Regen" to CrystalCyan)
                 if (v.isSatiated) add(stringResource(R.string.status_satiated) to EmeraldBright)
                 if (snapshot.isEncumbered) add(stringResource(R.string.status_encumbered) to CoralCrimson)
                 if (v.isStaminaLow) add(stringResource(R.string.status_exhausted) to StaminaAmber)
                 if (v.isSicknessActive) add(stringResource(R.string.status_sickness) to AmethystGlow)
                 if (v.deepSleepBuff) add(stringResource(R.string.status_deep_sleep) to EmeraldBright)
+                if (v.miningSpeedBuff) add(stringResource(R.string.status_mining_buff) to HarvestGold)
                 if (v.isFreezing) add(stringResource(R.string.status_freezing) to CrystalCyan)
                 if (v.isOverheating) add(stringResource(R.string.status_overheating) to CoralCrimson)
             }
@@ -299,6 +309,9 @@ private fun TopTelemetryCluster(
             }
         }
 
+        HudIconButton(Icons.Default.Map, stringResource(R.string.hud_map), "hud_map_button") {
+            onOpenModal(HudModal.WORLD_MAP)
+        }
         HudIconButton(Icons.Default.Backpack, stringResource(R.string.hud_bag), "hud_bag_button") {
             onOpenModal(HudModal.BAG)
         }

@@ -218,6 +218,7 @@ private fun TerraValeGameScreen(currentUserId: String) {
                         onSelectHotbar = { idx -> viewModel.selectHotbarSlot(idx) },
                         onPrimaryAction = { viewModel.performPrimaryAction() },
                         onToggleSprint = { viewModel.toggleSprint() },
+                        onToggleLockOn = { viewModel.toggleLockOn() },
                         onOpenModal = { modal -> viewModel.openModal(modal) },
                     )
 
@@ -243,6 +244,11 @@ private fun TerraValeGameScreen(currentUserId: String) {
                                 }
                             }
                         },
+                        onTravelZone = { zone -> viewModel.travelToZone(zone) },
+                        onEnterCavernFloor = { floor -> viewModel.enterCavernFloor(floor) },
+                        onStartToolUpgrade = { tool -> viewModel.startToolUpgrade(tool) },
+                        onStartSmelt = { recipeId -> viewModel.startSmelt(recipeId) },
+                        onCollectSmelt = { nodeId -> viewModel.collectSmelt(nodeId) },
                     )
                 }
             }

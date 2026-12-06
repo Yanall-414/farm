@@ -4,11 +4,13 @@ import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import com.example.domain.CameraMode
+import com.example.domain.CavernBiome
 import com.example.domain.GameSettings
 import com.example.domain.GameStateSnapshot
 import com.example.domain.NodeKind
 import com.example.domain.TargetFpsMode
 import com.example.domain.WeatherType
+import com.example.domain.ZoneId
 import com.example.simulation.HomesteadWorld
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGLConfig
@@ -119,6 +121,7 @@ class TerraValeRenderer(
         onFrameTick(dt)
         val snap = snapshot
         val curSettings = settings
+        val zone = snap.activeZone
         shaders.ensureShadowSize(curSettings.graphicsQuality.shadowMapSize)
 
         while (true) {
@@ -133,14 +136,22 @@ class TerraValeRenderer(
             walkCyclePhase * 0.85f
         }
 
-        val campfires = snap.worldNodes
-            .filter { it.isActive && it.kind == NodeKind.CAMPFIRE }
-            .map { it.x to it.z }
-        particles.update(dt, campfires, curSettings.graphicsQuality.particleScale)
+        val playerY = HomesteadWorld.terrainHeightAt(snap.playerX, snap.playerZ, zone)
+        val campfires = snap.nodesForActiveZone()
+            .filter { it.isActive && it.kind in setOf(NodeKind.CAMPFIRE, NodeKind.FURNACE, NodeKind.GARRICK_ANVIL) }
+            .map { Triple(it.x, HomesteadWorld.terrainHeightAt(it.x, it.z, zone), it.z) }
+        particles.update(
+            dt = dt,
+            campfirePositions = campfires,
+            particleScale = curSettings.graphicsQuality.particleScale,
+            weather = snap.time.weather,
+            playerX = snap.playerX,
+            playerY = playerY,
+            playerZ = snap.playerZ,
+            isCavern = zone == ZoneId.CAVERN,
+        )
 
-        val playerY = HomesteadWorld.terrainHeightAt(snap.playerX, snap.playerZ)
         cameraRig.update(dt, snap.playerX, playerY, snap.playerZ, snap.cameraMode, elapsedSec)
-
         updateAtmosphereAndLights(snap, campfires, playerY)
 
         Matrix.setLookAtM(
@@ -176,7 +187,7 @@ class TerraValeRenderer(
             toolSwingTimer = toolSwingTimer,
         )
         sceneDrawer.renderWaterPass(snap, viewProjM, cameraRig.camPos, sunDir, sunColor, skyColor, fogColor, elapsedSec)
-        if (snap.cameraMode == CameraMode.GRID_MODE) {
+        if (snap.cameraMode == CameraMode.GRID_MODE && zone == ZoneId.HOMESTEAD) {
             sceneDrawer.renderGridHighlights(snap)
         }
         sceneDrawer.renderParticlesPass(particles)
@@ -204,7 +215,8 @@ class TerraValeRenderer(
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
     }
 
-    private fun updateAtmosphereAndLights(snap: GameStateSnapshot, campfires: List<Pair<Float, Float>>, playerY: Float) {
+    private fun updateAtmosphereAndLights(snap: GameStateSnapshot, campfires: List<Triple<Float, Float, Float>>, playerY: Float) {
+        val zone = snap.activeZone
         val dayFactor = snap.time.daylightFactor()
         val m = snap.time.minuteOfDay % 1440f
         val sunArc = ((m - 360f) / 720f) * Math.PI.toFloat()
@@ -214,42 +226,70 @@ class TerraValeRenderer(
         val len = sqrt(sx * sx + sy * sy + sz * sz)
         sunDir[0] = sx / len; sunDir[1] = sy / len; sunDir[2] = sz / len
 
-        val rainTint = if (snap.time.weather == WeatherType.RAINY) 0.72f else 1.0f
-        val warmSunset = if (m in 1060f..1220f || m in 340f..440f) 1.0f else 0f
+        if (zone == ZoneId.CAVERN) {
+            val biome = CavernBiome.forFloor(snap.cavernFloor)
+            sunColor[0] = 0.16f; sunColor[1] = 0.16f; sunColor[2] = 0.22f
+            ambientColor[0] = 0.14f + biome.fogR * 0.4f
+            ambientColor[1] = 0.15f + biome.fogG * 0.4f
+            ambientColor[2] = 0.20f + biome.fogB * 0.4f
+            skyColor[0] = biome.fogR; skyColor[1] = biome.fogG; skyColor[2] = biome.fogB
+            fogColor[0] = biome.fogR; fogColor[1] = biome.fogG; fogColor[2] = biome.fogB
+        } else {
+            val weatherScale = when (snap.time.weather) {
+                WeatherType.RAINY, WeatherType.SNOW -> 0.75f
+                WeatherType.THUNDERSTORM, WeatherType.BLIZZARD -> 0.56f
+                WeatherType.HEATWAVE -> 1.12f
+                else -> 1.0f
+            }
+            val warmSunset = if (m in 1060f..1220f || m in 340f..440f) 1.0f else 0f
+            val heatTint = if (snap.time.weather == WeatherType.HEATWAVE) 0.16f else 0f
+            val winterCool = if (snap.snowCoverAmount > 0.2f || zone == ZoneId.NORTHERN_PEAKS) 0.14f else 0f
 
-        sunColor[0] = (0.35f + 0.85f * dayFactor + warmSunset * 0.28f) * rainTint
-        sunColor[1] = (0.38f + 0.72f * dayFactor - warmSunset * 0.08f) * rainTint
-        sunColor[2] = (0.58f + 0.50f * dayFactor - warmSunset * 0.25f) * rainTint
+            sunColor[0] = (0.35f + 0.85f * dayFactor + warmSunset * 0.28f + heatTint - winterCool) * weatherScale
+            sunColor[1] = (0.38f + 0.72f * dayFactor - warmSunset * 0.08f) * weatherScale
+            sunColor[2] = (0.58f + 0.50f * dayFactor - warmSunset * 0.25f + winterCool * 1.4f) * weatherScale
 
-        ambientColor[0] = (0.14f + 0.28f * dayFactor) * rainTint
-        ambientColor[1] = (0.17f + 0.31f * dayFactor) * rainTint
-        ambientColor[2] = (0.26f + 0.29f * dayFactor) * rainTint
+            ambientColor[0] = (0.14f + 0.28f * dayFactor) * weatherScale
+            ambientColor[1] = (0.17f + 0.31f * dayFactor) * weatherScale
+            ambientColor[2] = (0.26f + 0.29f * dayFactor + winterCool) * weatherScale
 
-        skyColor[0] = (0.05f + 0.44f * dayFactor + warmSunset * 0.30f) * rainTint
-        skyColor[1] = (0.07f + 0.62f * dayFactor + warmSunset * 0.08f) * rainTint
-        skyColor[2] = (0.16f + 0.72f * dayFactor - warmSunset * 0.14f) * rainTint
+            skyColor[0] = (0.05f + 0.44f * dayFactor + warmSunset * 0.30f + heatTint * 0.6f) * weatherScale
+            skyColor[1] = (0.07f + 0.62f * dayFactor + warmSunset * 0.08f) * weatherScale
+            skyColor[2] = (0.16f + 0.72f * dayFactor - warmSunset * 0.14f + winterCool) * weatherScale
 
-        fogColor[0] = skyColor[0] * 0.95f
-        fogColor[1] = skyColor[1] * 0.96f
-        fogColor[2] = skyColor[2] * 0.98f
+            if (zone == ZoneId.MISTY_WOODS) {
+                fogColor[0] = skyColor[0] * 0.72f + 0.08f
+                fogColor[1] = skyColor[1] * 0.82f + 0.14f
+                fogColor[2] = skyColor[2] * 0.80f + 0.12f
+            } else {
+                fogColor[0] = skyColor[0] * 0.95f
+                fogColor[1] = skyColor[1] * 0.96f
+                fogColor[2] = skyColor[2] * 0.98f
+            }
+        }
 
-        val nearestFire = campfires.minByOrNull { snap.distanceTo(it.first, it.second) }
+        val nearestFire = campfires.minByOrNull { snap.distanceTo(it.first, it.third) }
         val flicker = 1f + sin(elapsedSec * 14f) * 0.09f + cos(elapsedSec * 23f) * 0.05f
         if (nearestFire != null) {
             pLight0PosRad[0] = nearestFire.first
-            pLight0PosRad[1] = HomesteadWorld.terrainHeightAt(nearestFire.first, nearestFire.second) + 0.65f
-            pLight0PosRad[2] = nearestFire.second
+            pLight0PosRad[1] = nearestFire.second + 0.65f
+            pLight0PosRad[2] = nearestFire.third
             pLight0PosRad[3] = 10.5f * flicker
             pLight0Col[0] = 2.4f * flicker; pLight0Col[1] = 1.25f * flicker; pLight0Col[2] = 0.45f
         } else {
             pLight0PosRad[3] = 0f
         }
 
-        if (snap.isLanternLit || dayFactor < 0.45f) {
+        if (snap.isLanternLit || dayFactor < 0.45f || zone == ZoneId.CAVERN) {
             pLight1PosRad[0] = snap.playerX
-            pLight1PosRad[1] = playerY + 1.15f
+            pLight1PosRad[1] = playerY + 1.25f
             pLight1PosRad[2] = snap.playerZ
-            pLight1PosRad[3] = if (snap.isLanternLit) 11.0f else 5.0f
+            pLight1PosRad[3] = when {
+                snap.isLanternLit && zone == ZoneId.CAVERN -> 13.5f
+                snap.isLanternLit -> 11.0f
+                zone == ZoneId.CAVERN -> 6.5f
+                else -> 5.0f
+            }
             pLight1Col[0] = 1.8f; pLight1Col[1] = 1.25f; pLight1Col[2] = 0.55f
         } else {
             pLight1PosRad[3] = 0f

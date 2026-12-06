@@ -2,7 +2,7 @@
   "entities": {
     "PrimarySave": {
       "title": "PrimarySave",
-      "description": "Core player profile, 5 vitals, 24-minute time state, position, and tool/backpack tiers.",
+      "description": "Core player profile, 5 vitals, 24-minute time state, seasonal snow/ice state, active zone & cavern floor, and backpack tier.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Authenticated Firebase UID" },
@@ -11,8 +11,15 @@
         "season": { "type": "string", "enum": ["SPRING", "SUMMER", "AUTUMN", "WINTER"] },
         "day": { "type": "integer" },
         "minuteOfDay": { "type": "number" },
-        "weather": { "type": "string", "enum": ["SUNNY", "CLOUDY", "RAINY", "WINDY"] },
-        "activeZone": { "type": "string", "enum": ["HOMESTEAD"] },
+        "weather": {
+          "type": "string",
+          "enum": ["SUNNY", "CLOUDY", "RAINY", "WINDY", "THUNDERSTORM", "HEATWAVE", "SNOW", "BLIZZARD", "FREEZING_CLEAR"]
+        },
+        "activeZone": {
+          "type": "string",
+          "enum": ["HOMESTEAD", "WILLOW_TOWN", "MISTY_WOODS", "NORTHERN_PEAKS", "CAVERN"]
+        },
+        "cavernFloor": { "type": "integer", "description": "Active cavern floor 0..60" },
         "playerX": { "type": "number" },
         "playerZ": { "type": "number" },
         "hp": { "type": "number" },
@@ -24,25 +31,28 @@
         "bodyTempC": { "type": "number" },
         "sicknessMinutes": { "type": "number" },
         "deepSleepBuff": { "type": "boolean" },
+        "miningSpeedBuff": { "type": "boolean" },
         "backpackTier": { "type": "integer" },
         "maxWeightKg": { "type": "number" },
         "activeHotbarIndex": { "type": "integer" },
         "shippingBinGoldPending": { "type": "integer" },
         "lanternLit": { "type": "boolean" },
+        "riverIceBroken": { "type": "boolean" },
+        "snowCoverAmount": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
       },
       "required": [
         "userId", "gold", "year", "season", "day", "minuteOfDay", "weather",
-        "activeZone", "playerX", "playerZ", "hp", "maxHp", "stamina", "maxStamina",
-        "hunger", "thirst", "bodyTempC", "sicknessMinutes", "deepSleepBuff",
+        "activeZone", "cavernFloor", "playerX", "playerZ", "hp", "maxHp", "stamina", "maxStamina",
+        "hunger", "thirst", "bodyTempC", "sicknessMinutes", "deepSleepBuff", "miningSpeedBuff",
         "backpackTier", "maxWeightKg", "activeHotbarIndex", "shippingBinGoldPending",
-        "lanternLit", "createdAt", "updatedAt"
+        "lanternLit", "riverIceBroken", "snowCoverAmount", "createdAt", "updatedAt"
       ]
     },
     "InventoryChunk": {
       "title": "InventoryChunk",
-      "description": "Sharded hotbar, weighted backpack slots, and Clinic Lost & Found recovery entries.",
+      "description": "Sharded hotbar, weighted quality backpack slots, and Clinic Lost & Found recovery entries.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -55,16 +65,34 @@
     },
     "FarmChunk": {
       "title": "FarmChunk",
-      "description": "Sharded 1.2m farm grid tiles and active world resource/tent/campfire nodes.",
+      "description": "Sharded 1.2m farm grid tiles, planted fruit trees, and Homestead world nodes.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "tiles": { "type": "array" },
         "nodes": { "type": "array" },
+        "fruitTrees": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "tiles", "nodes", "createdAt", "updatedAt"]
+      "required": ["userId", "tiles", "nodes", "fruitTrees", "createdAt", "updatedAt"]
+    },
+    "WorldProgressChunk": {
+      "title": "WorldProgressChunk",
+      "description": "Unlocked cavern elevator floors, equipped armor tier, 6-tier tool levels, blacksmith upgrade queue, active smelters, and outdoor exploration zone nodes.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "unlockedElevatorFloor": { "type": "integer" },
+        "armorTier": { "type": "integer" },
+        "toolTiers": { "type": "object" },
+        "pendingUpgrade": { "type": "object" },
+        "smelters": { "type": "array" },
+        "zoneNodes": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "unlockedElevatorFloor", "armorTier", "toolTiers", "pendingUpgrade", "smelters", "zoneNodes", "createdAt", "updatedAt"]
     },
     "Transaction": {
       "title": "Transaction",
@@ -91,7 +119,11 @@
     },
     "/users/{userId}/saves/primary/chunks/farm": {
       "schema": { "$ref": "#/entities/FarmChunk" },
-      "description": "User's sharded farm tiles and world resource/camp nodes."
+      "description": "User's sharded farm tiles, fruit trees, and Homestead world nodes."
+    },
+    "/users/{userId}/saves/primary/chunks/world_progress": {
+      "schema": { "$ref": "#/entities/WorldProgressChunk" },
+      "description": "User's cavern elevator progress, 6-tier tools, armor, smelters, and outdoor zone nodes."
     },
     "/users/{userId}/transactions/{txId}": {
       "schema": { "$ref": "#/entities/Transaction" },

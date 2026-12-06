@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
@@ -51,6 +52,7 @@ import com.example.R
 import com.example.domain.CameraMode
 import com.example.domain.GameStateSnapshot
 import com.example.domain.ItemDatabase
+import com.example.ui.theme.CoralCrimson
 import com.example.ui.theme.CrystalCyan
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.ForestDeep
@@ -189,6 +191,14 @@ internal fun HotbarPanel(
                                 overflow = TextOverflow.Clip,
                                 modifier = Modifier.align(Alignment.Center),
                             )
+                            if (slot.quality.badgeShort.isNotEmpty()) {
+                                Text(
+                                    text = slot.quality.badgeShort,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                    color = HarvestGold,
+                                    modifier = Modifier.align(Alignment.TopEnd),
+                                )
+                            }
                             if (slot.quantity > 1) {
                                 Text(
                                     text = "${slot.quantity}",
@@ -233,10 +243,27 @@ internal fun ActionControlCluster(
     snapshot: GameStateSnapshot,
     onPrimaryAction: () -> Unit,
     onToggleSprint: () -> Unit,
+    onToggleLockOn: () -> Unit,
     onZoomChange: (Float) -> Unit,
 ) {
     Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(
+                color = if (snapshot.lockOnTargetId != null) CoralCrimson.copy(alpha = 0.28f) else WarmWoodSurface.copy(alpha = 0.90f),
+                shape = CircleShape,
+                modifier = Modifier
+                    .size(48.dp)
+                    .border(1.dp, if (snapshot.lockOnTargetId != null) CoralCrimson else OutlineEarth, CircleShape)
+                    .testTag("lock_on_button"),
+            ) {
+                IconButton(onClick = onToggleLockOn) {
+                    Icon(
+                        Icons.Default.GpsFixed,
+                        stringResource(R.string.hud_lock_on),
+                        tint = if (snapshot.lockOnTargetId != null) CoralCrimson else ParchmentLight,
+                    )
+                }
+            }
             Surface(
                 color = WarmWoodSurface.copy(alpha = 0.90f),
                 shape = CircleShape,

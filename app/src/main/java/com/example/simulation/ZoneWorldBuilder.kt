@@ -1,0 +1,234 @@
+package com.example.simulation
+
+import com.example.domain.CropCatalog
+import com.example.domain.FarmTileState
+import com.example.domain.FruitTreeState
+import com.example.domain.NodeKind
+import com.example.domain.WorldNode
+import com.example.domain.ZoneId
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+object ZoneWorldBuilder {
+    const val HOT_SPRING_X = -10.0f
+    const val HOT_SPRING_Z = 6.0f
+    const val HOT_SPRING_RADIUS = 4.6f
+
+    const val GARRICK_ANVIL_X = 10.8f
+    const val GARRICK_ANVIL_Z = 11.4f
+
+    const val CAVERN_GATE_X = 8.0f
+    const val CAVERN_GATE_Z = 16.0f
+
+    fun spawnPointFor(zone: ZoneId, fromZone: ZoneId? = null): Pair<Float, Float> = when (zone) {
+        ZoneId.HOMESTEAD -> when (fromZone) {
+            ZoneId.WILLOW_TOWN -> -22.5f to 0f
+            ZoneId.MISTY_WOODS -> 0f to 22.0f
+            else -> -4.0f to -6.0f
+        }
+        ZoneId.WILLOW_TOWN -> when (fromZone) {
+            ZoneId.MISTY_WOODS -> 0f to 21.5f
+            ZoneId.NORTHERN_PEAKS -> 21.5f to 0f
+            else -> -21.0f to 0f
+        }
+        ZoneId.MISTY_WOODS -> when (fromZone) {
+            ZoneId.WILLOW_TOWN -> -21.0f to 0f
+            ZoneId.NORTHERN_PEAKS -> 0f to 21.5f
+            else -> 0f to -21.5f
+        }
+        ZoneId.NORTHERN_PEAKS -> when (fromZone) {
+            ZoneId.CAVERN -> 8.0f to 11.8f
+            else -> 0f to -21.0f
+        }
+        ZoneId.CAVERN -> 0f to -11.0f
+    }
+
+    fun zoneHalfExtent(zone: ZoneId): Float = when (zone) {
+        ZoneId.CAVERN -> 15.5f
+        else -> 29.0f
+    }
+
+    fun terrainHeightAt(zone: ZoneId, x: Float, z: Float): Float = when (zone) {
+        ZoneId.HOMESTEAD -> {
+            val distToRiver = abs(x - HomesteadWorld.RIVER_CENTER_X)
+            if (distToRiver < HomesteadWorld.RIVER_HALF_WIDTH + 1.8f) {
+                val t = ((HomesteadWorld.RIVER_HALF_WIDTH + 1.8f - distToRiver) / 2.2f).coerceIn(0f, 1f)
+                -2.0f * t
+            } else {
+                val radial = sqrt(x * x + z * z)
+                val valleyRise = ((radial - 20f).coerceAtLeast(0f) * 0.38f).coerceAtMost(6.0f)
+                val inFarmRect = x in -8f..7f && z in -5f..8f
+                val meadowWave = if (inFarmRect) 0f else (sin(x * 0.17f) * cos(z * 0.19f) * 0.22f)
+                valleyRise + meadowWave
+            }
+        }
+        ZoneId.WILLOW_TOWN -> {
+            val radial = sqrt(x * x + z * z)
+            val rim = ((radial - 22f).coerceAtLeast(0f) * 0.45f).coerceAtMost(4.5f)
+            rim
+        }
+        ZoneId.MISTY_WOODS -> {
+            val base = sin(x * 0.14f) * cos(z * 0.12f) * 1.15f + sin((x + z) * 0.08f) * 0.85f
+            val templeFlat = exp(-((x * x + (z - 8f) * (z - 8f)) / 42f))
+            base * (1f - templeFlat * 0.85f)
+        }
+        ZoneId.NORTHERN_PEAKS -> {
+            // +12m to +26m stepped alpine relief towards north & edges, flat pool around Hot Springs
+            val northClimb = ((z + 25f) / 50f).coerceIn(0f, 1f) * 14.0f
+            val ridgeWave = (abs(sin(x * 0.15f)) * cos(z * 0.11f)).coerceAtLeast(0f) * 4.5f
+            val edgeWall = ((sqrt(x * x + z * z) - 20f).coerceAtLeast(0f) * 0.9f).coerceAtMost(9.5f)
+            val dxHs = x - HOT_SPRING_X
+            val dzHs = z - HOT_SPRING_Z
+            val hsDist2 = dxHs * dxHs + dzHs * dzHs
+            val poolCarve = -1.6f * exp(-hsDist2 / 14f)
+            10.5f + northClimb + ridgeWave + edgeWall + poolCarve
+        }
+        ZoneId.CAVERN -> 0f
+    }
+
+    fun isInHotSprings(zone: ZoneId, x: Float, z: Float): Boolean {
+        if (zone != ZoneId.NORTHERN_PEAKS) return false
+        val dx = x - HOT_SPRING_X
+        val dz = z - HOT_SPRING_Z
+        return dx * dx + dz * dz <= HOT_SPRING_RADIUS * HOT_SPRING_RADIUS
+    }
+
+    fun defaultExplorationNodes(): Map<ZoneId, List<WorldNode>> = mapOf(
+        ZoneId.WILLOW_TOWN to listOf(
+            WorldNode("town_gate_home", NodeKind.PORTAL_GATE, -25.0f, 0f, 999, 999, portalTarget = "HOMESTEAD"),
+            WorldNode("town_gate_woods", NodeKind.PORTAL_GATE, 0f, 25.0f, 999, 999, portalTarget = "MISTY_WOODS"),
+            WorldNode("town_gate_peaks", NodeKind.PORTAL_GATE, 25.0f, 0f, 999, 999, portalTarget = "NORTHERN_PEAKS"),
+            WorldNode("town_garrick", NodeKind.GARRICK_ANVIL, GARRICK_ANVIL_X, GARRICK_ANVIL_Z, 999, 999),
+            WorldNode("town_oak_1", NodeKind.OAK_TREE, -18.5f, 14.0f, 4, 4, 1.0f),
+            WorldNode("town_flower_1", NodeKind.WILD_FLOWER, -5.0f, 6.0f, 1, 1),
+        ),
+        ZoneId.MISTY_WOODS to listOf(
+            WorldNode("woods_gate_home", NodeKind.PORTAL_GATE, 0f, -25.0f, 999, 999, portalTarget = "HOMESTEAD"),
+            WorldNode("woods_gate_town", NodeKind.PORTAL_GATE, -25.0f, 0f, 999, 999, portalTarget = "WILLOW_TOWN"),
+            WorldNode("woods_gate_peaks", NodeKind.PORTAL_GATE, 0f, 25.5f, 999, 999, portalTarget = "NORTHERN_PEAKS"),
+            WorldNode("woods_oak_1", NodeKind.OAK_TREE, -11f, -8f, 4, 4, 1.15f),
+            WorldNode("woods_oak_2", NodeKind.OAK_TREE, 12f, -6f, 4, 4, 1.05f),
+            WorldNode("woods_oak_3", NodeKind.OAK_TREE, -14f, 6f, 4, 4, 1.2f),
+            WorldNode("woods_oak_4", NodeKind.OAK_TREE, 13f, 11f, 4, 4, 1.1f),
+            WorldNode("woods_pine_1", NodeKind.PINE_TREE, -7f, -15f, 4, 4, 1.1f),
+            WorldNode("woods_pine_2", NodeKind.PINE_TREE, 9f, -14f, 4, 4, 1.2f),
+            WorldNode("woods_pine_3", NodeKind.PINE_TREE, -16f, 16f, 4, 4, 1.15f),
+            WorldNode("woods_pine_4", NodeKind.PINE_TREE, 17f, -2f, 4, 4, 1.05f),
+            WorldNode("woods_ruin_1", NodeKind.RUIN_PILLAR, -3.5f, 8.0f, 999, 999, 1.1f),
+            WorldNode("woods_ruin_2", NodeKind.RUIN_PILLAR, 3.5f, 8.0f, 999, 999, 1.1f),
+            WorldNode("woods_ruin_3", NodeKind.RUIN_PILLAR, 0f, 12.5f, 999, 999, 1.25f),
+            WorldNode("woods_herb_1", NodeKind.MEDICINAL_HERB, -2.5f, 4.5f, 1, 1),
+            WorldNode("woods_herb_2", NodeKind.MEDICINAL_HERB, 5.5f, 6.2f, 1, 1),
+            WorldNode("woods_mush_1", NodeKind.EDIBLE_MUSHROOM, -8.5f, 12f, 1, 1),
+            WorldNode("woods_berry_1", NodeKind.WILD_BERRY_BUSH, 6.5f, -3.5f, 1, 1),
+        ),
+        ZoneId.NORTHERN_PEAKS to listOf(
+            WorldNode("peaks_gate_woods", NodeKind.PORTAL_GATE, 0f, -25.0f, 999, 999, portalTarget = "MISTY_WOODS"),
+            WorldNode("peaks_gate_cavern", NodeKind.PORTAL_GATE, CAVERN_GATE_X, CAVERN_GATE_Z, 999, 999, portalTarget = "CAVERN"),
+            WorldNode("peaks_maple_1", NodeKind.HARDWOOD_MAPLE, -16f, -9f, 5, 5, 1.22f),
+            WorldNode("peaks_maple_2", NodeKind.HARDWOOD_MAPLE, 15f, -7f, 5, 5, 1.18f),
+            WorldNode("peaks_maple_3", NodeKind.HARDWOOD_MAPLE, -18f, 14f, 5, 5, 1.25f),
+            WorldNode("peaks_maple_4", NodeKind.HARDWOOD_MAPLE, 17f, 7f, 5, 5, 1.15f),
+            WorldNode("peaks_pine_1", NodeKind.PINE_TREE, 11f, -15f, 4, 4, 1.1f),
+            WorldNode("peaks_stone_1", NodeKind.STONE_BOULDER, -5f, -11f, 3, 3, 1.1f),
+            WorldNode("peaks_copper_1", NodeKind.COPPER_NODE, 12f, 2f, 4, 4, 1.05f),
+            WorldNode("peaks_campfire_1", NodeKind.CAMPFIRE, -4.5f, 3.0f, 999, 999, 1.0f),
+        ),
+    )
+
+    fun resolveCollision(
+        zone: ZoneId,
+        targetX: Float,
+        targetZ: Float,
+        nodes: List<WorldNode>,
+        farmTiles: Map<String, FarmTileState>,
+        fruitTrees: List<FruitTreeState>,
+        radius: Float = 0.38f,
+    ): Pair<Float, Float> {
+        val ext = zoneHalfExtent(zone)
+        var x = targetX.coerceIn(-ext, ext)
+        var z = targetZ.coerceIn(-ext, ext)
+
+        if (zone == ZoneId.HOMESTEAD) {
+            if (x > HomesteadWorld.RIVER_CENTER_X - HomesteadWorld.RIVER_HALF_WIDTH + 0.4f &&
+                x < HomesteadWorld.RIVER_CENTER_X + HomesteadWorld.RIVER_HALF_WIDTH
+            ) {
+                x = HomesteadWorld.RIVER_CENTER_X - HomesteadWorld.RIVER_HALF_WIDTH + 0.4f
+            }
+            resolveBox(x, z, HomesteadWorld.FARMHOUSE_X, HomesteadWorld.FARMHOUSE_Z, HomesteadWorld.FARMHOUSE_W, HomesteadWorld.FARMHOUSE_D, radius)
+                ?.let { x = it.first; z = it.second }
+            if (x in (HomesteadWorld.MARKET_X - 2.4f)..(HomesteadWorld.MARKET_X + 2.4f) &&
+                z in (HomesteadWorld.MARKET_Z - 1.9f)..(HomesteadWorld.MARKET_Z + 1.9f)
+            ) {
+                z = HomesteadWorld.MARKET_Z + 1.9f
+            }
+            pushOutCircle(x, z, HomesteadWorld.WELL_X, HomesteadWorld.WELL_Z, 0.72f + radius)?.let { x = it.first; z = it.second }
+            for (tile in farmTiles.values) {
+                val species = CropCatalog.cropBySeed(tile.seedId) ?: continue
+                if (!species.isTrellis) continue
+                val (tx, tz) = HomesteadWorld.gridCenterWorld(tile.gx, tile.gz)
+                pushOutCircle(x, z, tx, tz, 0.45f + radius)?.let { x = it.first; z = it.second }
+            }
+            for (tree in fruitTrees) {
+                val (tx, tz) = HomesteadWorld.gridCenterWorld(tree.gx, tree.gz)
+                pushOutCircle(x, z, tx, tz, 0.34f + radius)?.let { x = it.first; z = it.second }
+            }
+        } else if (zone == ZoneId.WILLOW_TOWN) {
+            val buildings = listOf(
+                floatArrayOf(-12.5f, 10.5f, 9.0f, 6.0f),  // General Store
+                floatArrayOf(11.5f, 8.0f, 9.5f, 6.0f),    // Garrick Smithy
+                floatArrayOf(-13.5f, -10.5f, 10.0f, 6.5f),// Clinic
+                floatArrayOf(13.0f, -10.5f, 11.0f, 6.5f), // Tavern
+            )
+            for (b in buildings) {
+                resolveBox(x, z, b[0], b[1], b[2], b[3], radius)?.let { x = it.first; z = it.second }
+            }
+        }
+
+        for (node in nodes) {
+            if (!node.isActive) continue
+            val nodeR = when (node.kind) {
+                NodeKind.OAK_TREE, NodeKind.PINE_TREE, NodeKind.HARDWOOD_MAPLE -> 0.52f
+                NodeKind.STONE_BOULDER, NodeKind.COPPER_NODE, NodeKind.CAVE_ROCK, NodeKind.RUIN_PILLAR -> 0.65f
+                NodeKind.TENT -> 1.10f
+                NodeKind.CAMPFIRE, NodeKind.FURNACE, NodeKind.GARRICK_ANVIL -> 0.55f
+                NodeKind.WILD_BERRY_BUSH -> 0.40f
+                NodeKind.LIGHTNING_ROD -> 0.35f
+                else -> 0f
+            }
+            if (nodeR > 0f) {
+                pushOutCircle(x, z, node.x, node.z, nodeR + radius)?.let { x = it.first; z = it.second }
+            }
+        }
+        return x to z
+    }
+
+    private fun resolveBox(px: Float, pz: Float, bx: Float, bz: Float, w: Float, d: Float, r: Float): Pair<Float, Float>? {
+        val hw = w * 0.5f + r
+        val hd = d * 0.5f + r
+        if (px !in (bx - hw)..(bx + hw) || pz !in (bz - hd)..(bz + hd)) return null
+        val dl = abs(px - (bx - hw))
+        val dr = abs((bx + hw) - px)
+        val dt = abs(pz - (bz - hd))
+        val db = abs((bz + hd) - pz)
+        return when (minOf(dl, dr, dt, db)) {
+            dl -> (bx - hw) to pz
+            dr -> (bx + hw) to pz
+            dt -> px to (bz - hd)
+            else -> px to (bz + hd)
+        }
+    }
+
+    private fun pushOutCircle(px: Float, pz: Float, cx: Float, cz: Float, minDist: Float): Pair<Float, Float>? {
+        val dx = px - cx
+        val dz = pz - cz
+        val d2 = dx * dx + dz * dz
+        if (d2 >= minDist * minDist || d2 < 1e-6f) return null
+        val d = sqrt(d2)
+        val s = minDist / d
+        return (cx + dx * s) to (cz + dz * s)
+    }
+}

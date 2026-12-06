@@ -1,7 +1,6 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global default-deny safety net
     match /{document=**} {
       allow read, write: if false;
     }
@@ -33,8 +32,12 @@ service cloud.firestore {
         data.season in ['SPRING', 'SUMMER', 'AUTUMN', 'WINTER'] &&
         data.day is int && data.day >= 1 && data.day <= 28 &&
         data.minuteOfDay is number && data.minuteOfDay >= 0 && data.minuteOfDay <= 1650 &&
-        data.weather in ['SUNNY', 'CLOUDY', 'RAINY', 'WINDY'] &&
-        data.activeZone in ['HOMESTEAD'] &&
+        data.weather in [
+          'SUNNY', 'CLOUDY', 'RAINY', 'WINDY',
+          'THUNDERSTORM', 'HEATWAVE', 'SNOW', 'BLIZZARD', 'FREEZING_CLEAR'
+        ] &&
+        data.activeZone in ['HOMESTEAD', 'WILLOW_TOWN', 'MISTY_WOODS', 'NORTHERN_PEAKS', 'CAVERN'] &&
+        data.cavernFloor is int && data.cavernFloor >= 0 && data.cavernFloor <= 60 &&
         data.playerX is number && data.playerX >= -100 && data.playerX <= 100 &&
         data.playerZ is number && data.playerZ >= -100 && data.playerZ <= 100 &&
         data.hp is number && data.hp >= 0 && data.hp <= 250 &&
@@ -46,11 +49,14 @@ service cloud.firestore {
         data.bodyTempC is number && data.bodyTempC >= -30 && data.bodyTempC <= 70 &&
         data.sicknessMinutes is number && data.sicknessMinutes >= 0 && data.sicknessMinutes <= 600 &&
         data.deepSleepBuff is bool &&
+        data.miningSpeedBuff is bool &&
         data.backpackTier is int && data.backpackTier >= 0 && data.backpackTier <= 2 &&
         data.maxWeightKg is number && data.maxWeightKg >= 100 && data.maxWeightKg <= 300 &&
         data.activeHotbarIndex is int && data.activeHotbarIndex >= 0 && data.activeHotbarIndex <= 9 &&
         data.shippingBinGoldPending is int && data.shippingBinGoldPending >= 0 && data.shippingBinGoldPending <= 10000000 &&
         data.lanternLit is bool &&
+        data.riverIceBroken is bool &&
+        data.snowCoverAmount is number && data.snowCoverAmount >= 0 && data.snowCoverAmount <= 1 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -71,6 +77,22 @@ service cloud.firestore {
         (data.tiles.size() == 0 || data.tiles[0] is map) &&
         data.nodes is list && data.nodes.size() <= 64 &&
         (data.nodes.size() == 0 || data.nodes[0] is map) &&
+        data.fruitTrees is list && data.fruitTrees.size() <= 24 &&
+        (data.fruitTrees.size() == 0 || data.fruitTrees[0] is map) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWorldProgressChunk(data, userId) {
+      return data.userId is string && data.userId == userId &&
+        data.unlockedElevatorFloor is int && data.unlockedElevatorFloor >= 0 && data.unlockedElevatorFloor <= 60 &&
+        data.armorTier is int && data.armorTier >= 0 && data.armorTier <= 3 &&
+        data.toolTiers is map && data.toolTiers.size() <= 8 &&
+        data.pendingUpgrade is map && data.pendingUpgrade.size() <= 4 &&
+        data.smelters is list && data.smelters.size() <= 16 &&
+        (data.smelters.size() == 0 || data.smelters[0] is map) &&
+        data.zoneNodes is list && data.zoneNodes.size() <= 120 &&
+        (data.zoneNodes.size() == 0 || data.zoneNodes[0] is map) &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -94,17 +116,17 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
           incoming().keys().hasAll([
             'userId', 'gold', 'year', 'season', 'day', 'minuteOfDay', 'weather',
-            'activeZone', 'playerX', 'playerZ', 'hp', 'maxHp', 'stamina', 'maxStamina',
-            'hunger', 'thirst', 'bodyTempC', 'sicknessMinutes', 'deepSleepBuff',
+            'activeZone', 'cavernFloor', 'playerX', 'playerZ', 'hp', 'maxHp', 'stamina', 'maxStamina',
+            'hunger', 'thirst', 'bodyTempC', 'sicknessMinutes', 'deepSleepBuff', 'miningSpeedBuff',
             'backpackTier', 'maxWeightKg', 'activeHotbarIndex', 'shippingBinGoldPending',
-            'lanternLit', 'createdAt', 'updatedAt'
+            'lanternLit', 'riverIceBroken', 'snowCoverAmount', 'createdAt', 'updatedAt'
           ]) &&
           incoming().keys().hasOnly([
             'userId', 'gold', 'year', 'season', 'day', 'minuteOfDay', 'weather',
-            'activeZone', 'playerX', 'playerZ', 'hp', 'maxHp', 'stamina', 'maxStamina',
-            'hunger', 'thirst', 'bodyTempC', 'sicknessMinutes', 'deepSleepBuff',
+            'activeZone', 'cavernFloor', 'playerX', 'playerZ', 'hp', 'maxHp', 'stamina', 'maxStamina',
+            'hunger', 'thirst', 'bodyTempC', 'sicknessMinutes', 'deepSleepBuff', 'miningSpeedBuff',
             'backpackTier', 'maxWeightKg', 'activeHotbarIndex', 'shippingBinGoldPending',
-            'lanternLit', 'createdAt', 'updatedAt'
+            'lanternLit', 'riverIceBroken', 'snowCoverAmount', 'createdAt', 'updatedAt'
           ]) &&
           isValidPrimarySave(incoming(), userId);
 
@@ -114,10 +136,10 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'gold', 'year', 'season', 'day', 'minuteOfDay', 'weather',
-            'activeZone', 'playerX', 'playerZ', 'hp', 'maxHp', 'stamina', 'maxStamina',
-            'hunger', 'thirst', 'bodyTempC', 'sicknessMinutes', 'deepSleepBuff',
+            'activeZone', 'cavernFloor', 'playerX', 'playerZ', 'hp', 'maxHp', 'stamina', 'maxStamina',
+            'hunger', 'thirst', 'bodyTempC', 'sicknessMinutes', 'deepSleepBuff', 'miningSpeedBuff',
             'backpackTier', 'maxWeightKg', 'activeHotbarIndex', 'shippingBinGoldPending',
-            'lanternLit', 'updatedAt'
+            'lanternLit', 'riverIceBroken', 'snowCoverAmount', 'updatedAt'
           ]);
 
         allow delete: if false;
@@ -145,15 +167,42 @@ service cloud.firestore {
           allow list: if false;
 
           allow create: if isOwner(userId) &&
-            incoming().keys().hasAll(['userId', 'tiles', 'nodes', 'createdAt', 'updatedAt']) &&
-            incoming().keys().hasOnly(['userId', 'tiles', 'nodes', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasAll(['userId', 'tiles', 'nodes', 'fruitTrees', 'createdAt', 'updatedAt']) &&
+            incoming().keys().hasOnly(['userId', 'tiles', 'nodes', 'fruitTrees', 'createdAt', 'updatedAt']) &&
             isValidFarmChunk(incoming(), userId);
 
           allow update: if isOwner(userId) &&
             isValidFarmChunk(incoming(), userId) &&
             incoming().userId == existing().userId &&
             incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['tiles', 'nodes', 'updatedAt']);
+            incoming().diff(existing()).affectedKeys().hasOnly(['tiles', 'nodes', 'fruitTrees', 'updatedAt']);
+
+          allow delete: if false;
+        }
+
+        match /chunks/world_progress {
+          allow get: if isOwner(userId);
+          allow list: if false;
+
+          allow create: if isOwner(userId) &&
+            incoming().keys().hasAll([
+              'userId', 'unlockedElevatorFloor', 'armorTier', 'toolTiers',
+              'pendingUpgrade', 'smelters', 'zoneNodes', 'createdAt', 'updatedAt'
+            ]) &&
+            incoming().keys().hasOnly([
+              'userId', 'unlockedElevatorFloor', 'armorTier', 'toolTiers',
+              'pendingUpgrade', 'smelters', 'zoneNodes', 'createdAt', 'updatedAt'
+            ]) &&
+            isValidWorldProgressChunk(incoming(), userId);
+
+          allow update: if isOwner(userId) &&
+            isValidWorldProgressChunk(incoming(), userId) &&
+            incoming().userId == existing().userId &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'unlockedElevatorFloor', 'armorTier', 'toolTiers',
+              'pendingUpgrade', 'smelters', 'zoneNodes', 'updatedAt'
+            ]);
 
           allow delete: if false;
         }

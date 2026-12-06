@@ -8,6 +8,7 @@ import kotlin.random.Random
 /**
  * Enforces Confirmed Decision 1:
  * Strictly 24 real minutes per 24 in-game hours (1.0 real sec = 1.0 in-game minute).
+ * Implements 28-day Seasons (112 days/year) & weighted seasonal weather probabilities.
  */
 class TimeManager {
     companion object {
@@ -16,6 +17,13 @@ class TimeManager {
         const val WAKE_PASSOUT_MINUTE = 480f      // 08:00 AM
         const val MIDNIGHT_MINUTE = 1440f         // 00:00 AM
         const val PASSOUT_MINUTE = 1560f          // 02:00 AM
+
+        fun snowAmountFor(time: TimeState): Float = when {
+            time.season != Season.WINTER -> 0f
+            time.weather == WeatherType.BLIZZARD -> 1.0f
+            time.weather == WeatherType.SNOW -> 0.92f
+            else -> 0.78f
+        }
     }
 
     data class SleepOutcome(
@@ -93,13 +101,21 @@ class TimeManager {
                 roll < 95 -> WeatherType.RAINY
                 else -> WeatherType.WINDY
             }
-            Season.SUMMER -> if (roll < 75) WeatherType.SUNNY else WeatherType.WINDY
+            Season.SUMMER -> when {
+                roll < 70 -> WeatherType.SUNNY
+                roll < 85 -> WeatherType.THUNDERSTORM
+                else -> WeatherType.HEATWAVE
+            }
             Season.AUTUMN -> when {
                 roll < 40 -> WeatherType.SUNNY
                 roll < 80 -> WeatherType.WINDY
                 else -> WeatherType.RAINY
             }
-            Season.WINTER -> if (roll < 65) WeatherType.CLOUDY else WeatherType.WINDY
+            Season.WINTER -> when {
+                roll < 60 -> WeatherType.SNOW
+                roll < 85 -> WeatherType.BLIZZARD
+                else -> WeatherType.FREEZING_CLEAR
+            }
         }
     }
 }
