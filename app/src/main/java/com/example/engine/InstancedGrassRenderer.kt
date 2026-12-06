@@ -137,10 +137,12 @@ internal class InstancedGrassRenderer {
                 if (isGrassAllowed(zone, wx, wz)) {
                     val wy = HomesteadWorld.terrainHeightAt(wx, wz, zone)
                     val scale = 0.72f + hash2d(colIdx * 3, rowIdx * 5, 11) * 0.56f
+                    val colorVar = hash2d(colIdx * 7 + 13, rowIdx * 11 + 29, zone.ordinal * 41 + 5)
                     rawInstances += wx
                     rawInstances += wy - 0.02f
                     rawInstances += wz
                     rawInstances += scale
+                    rawInstances += colorVar
                 }
                 gx += step
                 colIdx++
@@ -150,7 +152,7 @@ internal class InstancedGrassRenderer {
         }
 
         // Deterministic pseudo-shuffle so slicing count for STANDARD vs DENSE lowers density uniformly
-        val total = rawInstances.size / 4
+        val total = rawInstances.size / 5
         val order = IntArray(total) { it }
         for (i in total - 1 downTo 1) {
             val j = (hash2d(i, zone.ordinal, 911) * (i + 1)).toInt().coerceIn(0, i)
@@ -158,12 +160,13 @@ internal class InstancedGrassRenderer {
         }
         val shuffled = FloatArray(rawInstances.size)
         for (i in 0 until total) {
-            val src = order[i] * 4
-            val dst = i * 4
+            val src = order[i] * 5
+            val dst = i * 5
             shuffled[dst] = rawInstances[src]
             shuffled[dst + 1] = rawInstances[src + 1]
             shuffled[dst + 2] = rawInstances[src + 2]
             shuffled[dst + 3] = rawInstances[src + 3]
+            shuffled[dst + 4] = rawInstances[src + 4]
         }
 
         val vaos = IntArray(1)
@@ -190,8 +193,11 @@ internal class InstancedGrassRenderer {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instVbo)
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, shuffled.size * 4, iBuf, GLES30.GL_STATIC_DRAW)
         GLES30.glEnableVertexAttribArray(4)
-        GLES30.glVertexAttribPointer(4, 4, GLES30.GL_FLOAT, false, 16, 0)
+        GLES30.glVertexAttribPointer(4, 4, GLES30.GL_FLOAT, false, 20, 0)
         GLES30.glVertexAttribDivisor(4, 1)
+        GLES30.glEnableVertexAttribArray(5)
+        GLES30.glVertexAttribPointer(5, 1, GLES30.GL_FLOAT, false, 20, 16)
+        GLES30.glVertexAttribDivisor(5, 1)
 
         GLES30.glBindVertexArray(0)
         return ZoneGrassBuffer(vao, instVbo, total)

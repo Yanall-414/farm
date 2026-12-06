@@ -8,16 +8,15 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Generates deterministic 256x256 multi-octave procedural PBR textures & matching Sobel normal maps:
- * 0: Lush organic meadow grass weave (+ normalTextureIds[0])
- * 1: Tilled & loamy farm soil ridges (+ normalTextureIds[1])
- * 2: Hand-planed weathered timber planks (+ normalTextureIds[2])
- * 3: Layered chiseled field stone strata (+ normalTextureIds[3])
- * 4: Water ripple foam pattern
+ * Generates deterministic 256x256 multi-octave procedural PBR textures:
+ * - Albedo maps (0: Grass, 1: Soil, 2: Timber, 3: Stone, 4: Water Foam)
+ * - Sobel Normal maps (0..3)
+ * - Dedicated Roughness maps (0..3) driving micro-roughness in the Cook-Torrance BRDF
  */
 class ProceduralTextures {
     val textureIds = IntArray(5)
     val normalTextureIds = IntArray(4)
+    val roughnessTextureIds = IntArray(4)
 
     companion object {
         private const val TEX_SIZE = 256
@@ -27,6 +26,7 @@ class ProceduralTextures {
     fun init() {
         GLES30.glGenTextures(5, textureIds, 0)
         GLES30.glGenTextures(4, normalTextureIds, 0)
+        GLES30.glGenTextures(4, roughnessTextureIds, 0)
 
         val grassH = buildGrassHeights()
         val soilH = buildSoilHeights()
@@ -40,6 +40,9 @@ class ProceduralTextures {
             Triple((l * 208).toInt(), (l * 255).toInt(), (l * 192).toInt())
         })
         uploadTexture(normalTextureIds[0], sobelNormalBytes(grassH, strength = 2.4f))
+        uploadTexture(roughnessTextureIds[0], roughnessBytes(grassH, base = 0.84f, contrast = 0.18f) { x, y ->
+            if (fbmInt(x / 6, y / 6) > 0.72f) -0.10f else 0f // Clover leaves slightly glossier
+        })
 
         uploadTexture(textureIds[1], colorizeHeights(soilH) { h, x, y ->
             val pebble = if (hash(x / 3, y / 3) > 0.88f) 0.07f else 0f
@@ -47,6 +50,9 @@ class ProceduralTextures {
             Triple((l * 242).toInt(), (l * 218).toInt(), (l * 192).toInt())
         })
         uploadTexture(normalTextureIds[1], sobelNormalBytes(soilH, strength = 3.6f))
+        uploadTexture(roughnessTextureIds[1], roughnessBytes(soilH, base = 0.88f, contrast = 0.22f) { x, y ->
+            if (hash(x / 3, y / 3) > 0.88f) -0.22f else 0f // Smooth embedded pebbles
+        })
 
         uploadTexture(textureIds[2], colorizeHeights(timberH) { h, x, y ->
             val seam = if (y % 64 == 0 || y % 64 == 1) 0.52f else 1.0f
@@ -56,6 +62,13 @@ class ProceduralTextures {
             Triple((l * 255).toInt(), (l * 234).toInt(), (l * 206).toInt())
         })
         uploadTexture(normalTextureIds[2], sobelNormalBytes(timberH, strength = 2.9f))
+        uploadTexture(roughnessTextureIds[2], roughnessBytes(timberH, base = 0.78f, contrast = 0.24f) { x, y ->
+            when {
+                (y % 64 == 14 || y % 64 == 50) && (x % 128 in 10..13) -> -0.45f // Iron nails are satin/specular
+                y % 64 < 2 -> 0.14f // Deep seam matte
+                else -> 0f
+            }
+        })
 
         uploadTexture(textureIds[3], colorizeHeights(stoneH) { h, x, y ->
             val moss = if (fbmInt(x / 8, y / 8) > 0.76f) 0.06f else 0f
@@ -63,6 +76,9 @@ class ProceduralTextures {
             Triple(((l - moss * 0.5f) * 252).toInt(), ((l + moss * 0.6f) * 255).toInt(), ((l - moss * 0.3f) * 250).toInt())
         })
         uploadTexture(normalTextureIds[3], sobelNormalBytes(stoneH, strength = 3.8f))
+        uploadTexture(roughnessTextureIds[3], roughnessBytes(stoneH, base = 0.80f, contrast = 0.28f) { x, y ->
+            if (hash(x / 2, y / 2) > 0.90f) -0.26f else 0f // Quartz mineral flecks catch specular highlights
+        })
 
         uploadTexture(textureIds[4], generateFoamBytes())
     }
@@ -82,6 +98,26 @@ class ProceduralTextures {
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+    }
+
+    private inline fun roughnessBytes(
+        heights: FloatArray,
+        base: Float,
+        contrast: Float,
+        detailOffset: (x: Int, y: Int) -> Float,
+    ): ByteArray {
+        val out = ByteArray(TEX_SIZE * TEX_SIZE * 4)
+        for (y in 0 until TEX_SIZE) {
+            for (x in 0 until TEX_SIZE) {
+                val h = heights[y * TEX_SIZE + x]
+                // Crevices tend rougher; raised wear facets slightly smoother
+                val rVal = (base + (0.5f - h) * contrast + detailOffset(x, y)).coerceIn(0.18f, 1.0f)
+                val b = (rVal * 255f).toInt().coerceIn(0, 255).toByte()
+                val idx = (y * TEX_SIZE + x) * 4
+                out[idx] = b; out[idx + 1] = b; out[idx + 2] = b; out[idx + 3] = 255.toByte()
+            }
+        }
+        return out
     }
 
     private fun hash(x: Int, y: Int): Float {
@@ -209,5 +245,6 @@ class ProceduralTextures {
     fun release() {
         GLES30.glDeleteTextures(textureIds.size, textureIds, 0)
         GLES30.glDeleteTextures(normalTextureIds.size, normalTextureIds, 0)
+        GLES30.glDeleteTextures(roughnessTextureIds.size, roughnessTextureIds, 0)
     }
 }

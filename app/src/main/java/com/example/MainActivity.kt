@@ -194,7 +194,7 @@ private fun TerraValeGameScreen(
     val glView = remember(context, renderer) { TerraValeGLView(context, renderer) }
 
     LaunchedEffect(viewModel, renderer, glView) {
-        viewModel.onTriggerSwing = { renderer.triggerToolSwing() }
+        viewModel.onTriggerSwing = { isSword -> renderer.triggerToolSwing(isSword) }
         viewModel.onImpactEvent = { ev -> renderer.queueImpact(ev) }
         viewModel.onFpsSettingChanged = { mode -> glView.applyTargetFpsMode(mode) }
         viewModel.onSyncFloatingIndicators = { list -> renderer.floatingIndicators = list }
@@ -273,11 +273,13 @@ private fun TerraValeGameScreen(
                         fpsFlow = viewModel.fpsFlow,
                         projectedIndicatorsFlow = viewModel.projectedIndicators,
                         onJoystickChange = { x, y -> viewModel.setJoystickInput(x, y) },
-                        onCameraOrbit = { delta ->
-                            renderer.cameraRig.orbitBy(delta)
+                        onCameraOrbit = { deltaYaw, deltaPitch ->
+                            renderer.cameraRig.addOrbitDrag(deltaYaw, deltaPitch)
                             viewModel.updateCameraYaw(renderer.cameraRig.yawDeg)
                         },
-                        onZoomChange = { delta -> renderer.cameraRig.adjustZoom(delta) },
+                        onPinchZoom = { scaleFactor -> renderer.cameraRig.adjustZoomMultiplier(scaleFactor) },
+                        onJump = { viewModel.performJump() },
+                        onAttackSwing = { viewModel.performAttackSwing() },
                         onSelectHotbar = { idx -> viewModel.selectHotbarSlot(idx) },
                         onPrimaryAction = { viewModel.performPrimaryAction() },
                         onSecondaryAction = { viewModel.performSecondaryAction() },

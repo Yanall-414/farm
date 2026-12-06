@@ -82,11 +82,11 @@ class ShaderPipeline {
 
     fun init(initialShadowSize: Int) {
         shadowSize = initialShadowSize
-        shadowProgram = ShaderProgram(ShaderSources.SHADOW_VS, ShaderSources.SHADOW_FS, "Shadow")
-        skyProgram = ShaderProgram(ShaderSources.SKY_VS, ShaderSources.SKY_FS, "SkyDome")
-        worldProgram = ShaderProgram(ShaderSources.WORLD_VS, ShaderSources.WORLD_FS, "WorldPBR")
-        grassProgram = ShaderProgram(ShaderSources.GRASS_VS, ShaderSources.GRASS_FS, "InstancedGrass")
-        waterProgram = ShaderProgram(ShaderSources.WATER_VS, ShaderSources.WATER_FS, "Water")
+        shadowProgram = ShaderProgram(WorldShaderSources.SHADOW_VS, WorldShaderSources.SHADOW_FS, "Shadow")
+        skyProgram = ShaderProgram(WorldShaderSources.SKY_VS, WorldShaderSources.SKY_FS, "SkyDome")
+        worldProgram = ShaderProgram(WorldShaderSources.WORLD_VS, WorldShaderSources.WORLD_FS, "WorldPBR")
+        grassProgram = ShaderProgram(NatureShaderSources.GRASS_VS, NatureShaderSources.GRASS_FS, "InstancedGrass")
+        waterProgram = ShaderProgram(NatureShaderSources.WATER_VS, NatureShaderSources.WATER_FS, "Water")
         ssaoRaysProgram = ShaderProgram(PostFxShaderSources.FULLSCREEN_VS, PostFxShaderSources.SSAO_RAYS_FS, "SsaoRays")
         bloomExtractProgram = ShaderProgram(PostFxShaderSources.FULLSCREEN_VS, PostFxShaderSources.BLOOM_EXTRACT_FS, "BloomExtract")
         blurProgram = ShaderProgram(PostFxShaderSources.FULLSCREEN_VS, PostFxShaderSources.GAUSSIAN_BLUR_FS, "GaussianBlur")

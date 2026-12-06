@@ -21,6 +21,7 @@ import com.example.domain.ProjectedIndicator
 import com.example.domain.TargetFpsMode
 import com.example.domain.ToolType
 import com.example.domain.ZoneId
+import com.example.ecs.GameEvent
 import com.example.engine.ImpactEvent
 import com.example.simulation.ActionOutcome
 import com.example.simulation.CavernManager
@@ -55,7 +56,12 @@ class GameViewModel(
     private val processor = HomesteadActionProcessor(inventoryManager, vitalsManager, timeManager, cavernManager = cavernManager)
     private val ranchDelegate = RanchViewModelDelegate(inventoryManager, processor)
     private val socialDelegate = SocialViewModelDelegate(processor, audioEngine)
-    private val tickCoordinator = SimulationTickCoordinator(timeManager, vitalsManager, inventoryManager, coordinator, processor, ranchDelegate, audioEngine)
+    private val actionsDelegate = GameActionsDelegate(
+        inventoryManager, coordinator, shopCoordinator, processor, ranchDelegate, socialDelegate, audioEngine,
+    )
+    private val tickCoordinator = SimulationTickCoordinator(
+        timeManager, vitalsManager, inventoryManager, coordinator, processor, ranchDelegate, audioEngine, cavernManager,
+    )
 
     private val _uiState = MutableStateFlow<GameUiState>(GameUiState.Loading)
     val uiState: StateFlow<GameUiState> = _uiState.asStateFlow()
@@ -79,7 +85,7 @@ class GameViewModel(
     private var bannerClearTimer = 0f
     private var autoSaveTimer = 0f
 
-    var onTriggerSwing: (() -> Unit)? = null
+    var onTriggerSwing: ((isSword: Boolean) -> Unit)? = null
     var onImpactEvent: ((ImpactEvent) -> Unit)? = null
     var onFpsSettingChanged: ((TargetFpsMode) -> Unit)? = null
     var onSyncFloatingIndicators: ((List<FloatingIndicator>) -> Unit)? = null
@@ -88,24 +94,27 @@ class GameViewModel(
 
     init {
         audioEngine.updateSettings(_settings.value)
+        tickCoordinator.eventBus.subscribe<GameEvent.PopupMessageEvent> { ev ->
+            emitPopup(ev.x, ev.y, ev.z, ev.text, ev.colorArgb)
+        }
         loadFromCloud()
     }
 
     fun loadFromCloud() {
         _uiState.value = GameUiState.Loading
         viewModelScope.launch {
-            val result = if (isGuestMode || repository == null) {
-                localRepository.loadOrInitialize()
-            } else {
-                repository.loadOrInitialize(currentUserId)
-            }
+            val result = if (isGuestMode || repository == null) localRepository.loadOrInitialize()
+            else repository.loadOrInitialize(currentUserId)
             result.fold(
                 onSuccess = { loaded ->
                     val derived = processor.recalculateDerived(loaded).copy(
                         isGuestMode = isGuestMode,
                         lastCloudSyncLabel = if (isGuestMode) "Device Saved" else "Cloud Synced",
                     )
-                    synchronized(stateLock) { _uiState.value = GameUiState.Active(derived) }
+                    synchronized(stateLock) {
+                        _uiState.value = GameUiState.Active(derived)
+                        tickCoordinator.runner.world.syncFromSnapshot(derived)
+                    }
                 },
                 onFailure = { err ->
                     _uiState.value = GameUiState.Error(
@@ -122,18 +131,17 @@ class GameViewModel(
     }
 
     fun updateCameraYaw(yawDeg: Float) { cameraYawDeg = yawDeg }
-
     fun updateMeasuredFps(fps: Int) { _fpsFlow.value = fps }
+    fun updateProjectedIndicators(list: List<ProjectedIndicator>) { _projectedIndicators.value = list }
 
-    fun updateProjectedIndicators(list: List<ProjectedIndicator>) {
-        _projectedIndicators.value = list
-    }
+    fun performJump() = tickCoordinator.requestJump()
+    fun performAttackSwing() = tickCoordinator.requestAttackSwing()
+    fun performPrimaryAction() = tickCoordinator.requestPrimaryInteract()
+    fun performSecondaryAction() = tickCoordinator.requestSecondaryInteract()
 
-    fun selectHotbarSlot(index: Int) {
-        updateActive { snap ->
-            audioEngine.playCue(AudioCue.UI_TAP)
-            processor.recalculateDerived(snap.copy(activeHotbarIndex = index.coerceIn(0, 9)))
-        }
+    fun selectHotbarSlot(index: Int) = updateActive { snap ->
+        audioEngine.playCue(AudioCue.UI_TAP)
+        processor.recalculateDerived(snap.copy(activeHotbarIndex = index.coerceIn(0, 9)))
     }
 
     fun openModal(modal: HudModal) {
@@ -146,26 +154,21 @@ class GameViewModel(
             val updated = base.copy(activeModal = modal)
             _uiState.value = GameUiState.Active(updated)
             if (isGuestMode && modal == HudModal.NONE) {
-                shouldSave = true
-                latestSnap = updated
+                shouldSave = true; latestSnap = updated
             }
         }
         if (shouldSave && latestSnap != null) syncCloudAsync(latestSnap!!)
     }
 
-    fun toggleSprint() {
-        updateActive { snap ->
-            val next = !snap.isSprinting
-            isSprintHeld = next
-            snap.copy(isSprinting = next)
-        }
+    fun toggleSprint() = updateActive { snap ->
+        val next = !snap.isSprinting
+        isSprintHeld = next
+        snap.copy(isSprinting = next)
     }
 
-    fun toggleLockOn() {
-        updateActive { snap ->
-            audioEngine.playCue(AudioCue.UI_TAP)
-            processor.recalculateDerived(coordinator.toggleLockOn(snap))
-        }
+    fun toggleLockOn() = updateActive { snap ->
+        audioEngine.playCue(AudioCue.UI_TAP)
+        processor.recalculateDerived(coordinator.toggleLockOn(snap))
     }
 
     fun travelToZone(zone: ZoneId) {
@@ -190,39 +193,6 @@ class GameViewModel(
         }
     }
 
-    fun startToolUpgrade(tool: ToolType) {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val (next, cost) = coordinator.startToolUpgrade(active.snapshot, tool) ?: return
-            val updated = processor.recalculateDerived(next)
-            bannerClearTimer = 3.2f
-            audioEngine.playCue(AudioCue.COIN_TRADE, withHaptic = true)
-            _uiState.value = GameUiState.Active(updated)
-            syncCloudAsync(updated)
-            recordCloudLedger("UPGRADE", -cost, "Upgrade ${tool.name}")
-        }
-    }
-
-    fun startSmelt(recipeId: String) {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val next = coordinator.startSmelt(active.snapshot, recipeId) ?: return
-            bannerClearTimer = 2.6f
-            audioEngine.playCue(AudioCue.CAMPFIRE_LIGHT, withHaptic = true)
-            _uiState.value = GameUiState.Active(processor.recalculateDerived(next))
-        }
-    }
-
-    fun collectSmelt(nodeId: String) {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val (next, itemName) = coordinator.collectSmelter(active.snapshot, nodeId) ?: return
-            bannerClearTimer = 2.4f
-            if (itemName.isNotEmpty()) audioEngine.playCue(AudioCue.COIN_TRADE, withHaptic = true)
-            _uiState.value = GameUiState.Active(processor.recalculateDerived(next))
-        }
-    }
-
     fun onSimulationTick(dtSec: Float) {
         synchronized(stateLock) {
             val active = _uiState.value as? GameUiState.Active ?: return
@@ -240,49 +210,44 @@ class GameViewModel(
                 if (bannerClearTimer <= 0f) snap = snap.copy(statusBanner = null)
             }
             if (snap.isClockPaused) {
+                tickCoordinator.eventBus.drainQueued(tickCoordinator.errorBoundary)
                 _uiState.value = GameUiState.Active(snap)
                 return
             }
 
             val tick = tickCoordinator.step(snap, dtSec, joyX, joyY, cameraYawDeg, isSprintHeld)
             tick.popups.forEach { emitPopup(it.x, it.y, it.z, it.text, it.colorArgb) }
+            tick.impacts.forEach { onImpactEvent?.invoke(it) }
+            tick.swings.forEach { isSword -> onTriggerSwing?.invoke(isSword) }
             if (tick.newBannerDurationSec > 0f) bannerClearTimer = tick.newBannerDurationSec
             tick.clinicRescuePenalty?.let { penalty ->
                 recordCloudLedger("CLINIC_FEE", -penalty, "Emergency Clinic Rescue")
             }
-            if (tick.triggerCloudSync) syncCloudAsync(tick.snapshot)
-            _uiState.value = GameUiState.Active(tick.snapshot)
+
+            if (tick.openPortalZone != null) {
+                _uiState.value = GameUiState.Active(tick.snapshot)
+                travelToZone(tick.openPortalZone)
+                return
+            }
+            if (tick.descendFloor != null) {
+                _uiState.value = GameUiState.Active(tick.snapshot)
+                enterCavernFloor(tick.descendFloor)
+                return
+            }
+            val finalSnap = if (tick.openModal != null) {
+                audioEngine.playCue(AudioCue.UI_TAP)
+                tick.snapshot.copy(activeModal = tick.openModal)
+            } else tick.snapshot
+
+            if (tick.triggerCloudSync) syncCloudAsync(finalSnap)
+            _uiState.value = GameUiState.Active(finalSnap)
 
             autoSaveTimer += dtSec
             val intervalSec = if (isGuestMode) 15f else 45f
             if (autoSaveTimer >= intervalSec) {
                 autoSaveTimer = 0f
-                syncCloudAsync(tick.snapshot)
+                syncCloudAsync(finalSnap)
             }
-        }
-    }
-
-    fun performPrimaryAction() {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val act = active.snapshot.contextualAction
-            if (act.targetKind == "COLLECT_SMELT") {
-                val (next, name) = coordinator.collectSmelter(active.snapshot, act.targetId) ?: return
-                bannerClearTimer = 2.4f
-                if (name.isNotEmpty()) audioEngine.playCue(AudioCue.COIN_TRADE, withHaptic = true)
-                _uiState.value = GameUiState.Active(processor.recalculateDerived(next))
-                return
-            }
-            val outcome = processor.executePrimaryAction(active.snapshot) ?: return
-            applyOutcome(outcome)
-        }
-    }
-
-    fun performSecondaryAction() {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val outcome = processor.executeSecondaryAction(active.snapshot) ?: return
-            applyOutcome(outcome)
         }
     }
 
@@ -298,65 +263,19 @@ class GameViewModel(
         }
     }
 
-    fun useInventorySlot(slotIndex: Int) {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val outcome = processor.consumeSlot(active.snapshot, slotIndex, bannerOnSuccess = true) ?: return
-            applyOutcome(outcome)
-        }
-    }
+    fun useInventorySlot(slotIndex: Int) = withOutcome { processor.consumeSlot(it, slotIndex, bannerOnSuccess = true) }
+    fun swapSlots(fromIdx: Int, toIdx: Int) = updateActive { actionsDelegate.swapSlots(it, fromIdx, toIdx) }
+    fun splitSlot(slotIndex: Int) = updateActive { actionsDelegate.splitSlot(it, slotIndex) }
+    fun dropSlot(slotIndex: Int) = updateActive { actionsDelegate.dropSlot(it, slotIndex) }
+    fun craftRecipe(recipe: CraftingRecipe) = withOutcome { actionsDelegate.craftRecipe(it, recipe) }
+    fun startToolUpgrade(tool: ToolType) = applyViewAction { actionsDelegate.startToolUpgrade(it, tool) }
+    fun startSmelt(recipeId: String) = applyViewAction { actionsDelegate.startSmelt(it, recipeId) }
+    fun collectSmelt(nodeId: String) = applyViewAction { actionsDelegate.collectSmelt(it, nodeId) }
 
-    fun swapSlots(fromIdx: Int, toIdx: Int) = updateActive { snap ->
-        audioEngine.playCue(AudioCue.UI_TAP)
-        processor.recalculateDerived(snap.copy(slots = inventoryManager.swapSlots(snap.slots, fromIdx, toIdx)))
-    }
-
-    fun splitSlot(slotIndex: Int) = updateActive { snap ->
-        val (nextSlots, ok) = inventoryManager.splitSlot(snap.slots, slotIndex)
-        if (!ok) return@updateActive snap.copy(statusBanner = "Need stack >= 2 and an empty bag slot to split!")
-        audioEngine.playCue(AudioCue.UI_TAP)
-        processor.recalculateDerived(snap.copy(slots = nextSlots))
-    }
-
-    fun dropSlot(slotIndex: Int) = updateActive { snap ->
-        val updated = inventoryManager.removeAtSlot(snap.slots, slotIndex, 1)
-        audioEngine.playCue(AudioCue.UI_TAP)
-        processor.recalculateDerived(snap.copy(slots = updated))
-    }
-
-    fun craftRecipe(recipe: CraftingRecipe) {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val outcome = processor.applyCraft(active.snapshot, recipe) ?: return
-            applyOutcome(outcome)
-        }
-    }
-
-    fun buyMarketItem(itemId: String, qty: Int = 1) =
-        applyShopResult { snap -> shopCoordinator.buyItem(snap, itemId, qty, processor::recalculateDerived) }
-
-    fun sellSlotItem(slotIndex: Int, qty: Int = 1) =
-        applyShopResult { snap -> shopCoordinator.sellSlotItem(snap, slotIndex, qty, processor::recalculateDerived) }
-
-    fun upgradeBackpack() = applyShopResult(syncCloud = true) { snap -> shopCoordinator.upgradeBackpack(snap, processor::recalculateDerived) }
-
-    fun recoverLostItem(entry: LostItemEntry) = applyShopResult { snap -> shopCoordinator.recoverLostItem(snap, entry, processor::recalculateDerived) }
-
-    private fun applyShopResult(syncCloud: Boolean = false, block: (GameStateSnapshot) -> ShopCoordinator.ShopResult?) {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val res = block(active.snapshot) ?: return
-            bannerClearTimer = 2.6f
-            _uiState.value = GameUiState.Active(res.snapshot)
-            if (res.success) {
-                audioEngine.playCue(AudioCue.COIN_TRADE, withHaptic = true)
-                if (syncCloud || isGuestMode) syncCloudAsync(res.snapshot)
-                res.ledgerType?.let { type ->
-                    recordCloudLedger(type, res.ledgerDelta, res.ledgerNote)
-                }
-            }
-        }
-    }
+    fun buyMarketItem(itemId: String, qty: Int = 1) = applyShopResult { actionsDelegate.buyMarketItem(it, itemId, qty) }
+    fun sellSlotItem(slotIndex: Int, qty: Int = 1) = applyShopResult { actionsDelegate.sellSlotItem(it, slotIndex, qty) }
+    fun upgradeBackpack() = applyShopResult(syncCloud = true) { actionsDelegate.upgradeBackpack(it) }
+    fun recoverLostItem(entry: LostItemEntry) = applyShopResult { actionsDelegate.recoverLostItem(it, entry) }
 
     fun tickFishing(dtSec: Float) {
         synchronized(stateLock) {
@@ -368,80 +287,67 @@ class GameViewModel(
     }
 
     fun setFishingReeling(held: Boolean) = updateActive { ranchDelegate.setReeling(it, held) }
+    fun buildOrUpgradeRanch(kind: BuildingKind) = applyViewAction { actionsDelegate.buildOrUpgradeRanch(it, kind) }
+    fun buyAnimal(species: AnimalSpecies) = applyViewAction { actionsDelegate.buyAnimal(it, species) }
+    fun depositHayToSilo() = applyViewAction { actionsDelegate.depositHayToSilo(it) }
+    fun feedAllAnimals() = applyViewAction { actionsDelegate.feedAllAnimals(it) }
+    fun interactAnimal(animalId: String) = withOutcome { actionsDelegate.interactAnimal(it, animalId) }
+    fun startMachineJob(nodeId: String, inputItemId: String) = applyViewAction { actionsDelegate.startMachineJob(it, nodeId, inputItemId) }
+    fun collectMachineJob(nodeId: String) = applyViewAction { actionsDelegate.collectMachineJob(it, nodeId) }
 
-    fun buildOrUpgradeRanch(kind: BuildingKind) {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val (next, cost, cue) = ranchDelegate.buildOrUpgrade(active.snapshot, kind) ?: return
-            bannerClearTimer = 3.0f; audioEngine.playCue(cue, withHaptic = true)
-            _uiState.value = GameUiState.Active(next); syncCloudAsync(next)
-            recordCloudLedger("UPGRADE", -cost, "Build ${kind.displayName}")
-        }
-    }
-
-    fun buyAnimal(species: AnimalSpecies) {
-        synchronized(stateLock) {
-            val active = _uiState.value as? GameUiState.Active ?: return
-            val (next, cost) = ranchDelegate.buyAnimal(active.snapshot, species) ?: return
-            bannerClearTimer = 3.0f; audioEngine.playCue(AudioCue.COIN_TRADE, withHaptic = true)
-            _uiState.value = GameUiState.Active(next); syncCloudAsync(next)
-            recordCloudLedger("BUY", -cost, "Buy ${species.displayName}")
-        }
-    }
-
-    fun depositHayToSilo() = updateActive { snap ->
-        val res = ranchDelegate.livestockManager.depositHayToSilo(snap) ?: return@updateActive snap
-        bannerClearTimer = 2.5f; audioEngine.playCue(AudioCue.UI_TAP); processor.recalculateDerived(res)
-    }
-
-    fun feedAllAnimals() = updateActive { snap ->
-        bannerClearTimer = 2.5f; audioEngine.playCue(AudioCue.UI_TAP)
-        processor.recalculateDerived(ranchDelegate.livestockManager.feedAllAnimals(snap))
-    }
-
-    fun interactAnimal(animalId: String) = withOutcome { ranchDelegate.livestockManager.interactWithAnimal(it, animalId)?.let { o -> o.copy(snapshot = processor.recalculateDerived(o.snapshot)) } }
-
-    fun startMachineJob(nodeId: String, inputItemId: String) = updateActive { snap ->
-        val next = ranchDelegate.startMachineJob(snap, nodeId, inputItemId) ?: return@updateActive snap
-        bannerClearTimer = 2.5f; audioEngine.playCue(AudioCue.UI_TAP, withHaptic = true); next
-    }
-
-    fun collectMachineJob(nodeId: String) = updateActive { snap ->
-        val (next, name) = ranchDelegate.collectMachineJob(snap, nodeId) ?: return@updateActive snap
-        bannerClearTimer = 2.5f
-        if (name.isNotEmpty()) audioEngine.playCue(AudioCue.COIN_TRADE, withHaptic = true)
-        next
-    }
-
-    // --- Social, Mailbox, Chests, House, Tailor, Geodes & Festivals ---
-    fun talkToNpc(npcId: String) = withOutcome { socialDelegate.talkToNpc(it, npcId) }
-    fun giftNpc(npcId: String, slotIndex: Int) = withOutcome { socialDelegate.giftNpc(it, npcId, slotIndex) }
-    fun readMail(mailId: String) = updateActive { socialDelegate.readMail(it, mailId) }
-    fun claimMail(mailId: String) = withOutcome { socialDelegate.claimMail(it, mailId) }
-    fun transferBagToChest(bagIndex: Int, qty: Int = -1) = updateActive { socialDelegate.transferBagToChest(it, bagIndex, qty) ?: it }
-    fun transferChestToBag(chestIndex: Int, qty: Int = -1) = updateActive { socialDelegate.transferChestToBag(it, chestIndex, qty) ?: it }
-    fun renameChest(label: String) = updateActive { socialDelegate.renameChest(it, label) }
-    fun upgradeHouseTier(nextTier: Int) = applyTx { socialDelegate.upgradeHouseTier(it, nextTier) }
-    fun restoreGreenhouse() = applyTx { socialDelegate.restoreGreenhouse(it) }
-    fun ageInCellar(slotIndex: Int) = withOutcome { socialDelegate.ageInCellar(it, slotIndex) }
-    fun acquireTailorGarment(itemId: String, useMaterials: Boolean) = applyTx { socialDelegate.acquireTailorGarment(it, itemId, useMaterials) }
+    fun talkToNpc(npcId: String) = withOutcome { actionsDelegate.talkToNpc(it, npcId) }
+    fun giftNpc(npcId: String, slotIndex: Int) = withOutcome { actionsDelegate.giftNpc(it, npcId, slotIndex) }
+    fun readMail(mailId: String) = updateActive { actionsDelegate.readMail(it, mailId) }
+    fun claimMail(mailId: String) = withOutcome { actionsDelegate.claimMail(it, mailId) }
+    fun transferBagToChest(bagIndex: Int, qty: Int = -1) = updateActive { actionsDelegate.transferBagToChest(it, bagIndex, qty) ?: it }
+    fun transferChestToBag(chestIndex: Int, qty: Int = -1) = updateActive { actionsDelegate.transferChestToBag(it, chestIndex, qty) ?: it }
+    fun renameChest(label: String) = updateActive { actionsDelegate.renameChest(it, label) }
+    fun upgradeHouseTier(nextTier: Int) = applyTx { actionsDelegate.upgradeHouseTier(it, nextTier) }
+    fun restoreGreenhouse() = applyTx { actionsDelegate.restoreGreenhouse(it) }
+    fun ageInCellar(slotIndex: Int) = withOutcome { actionsDelegate.ageInCellar(it, slotIndex) }
+    fun acquireTailorGarment(itemId: String, useMaterials: Boolean) = applyTx { actionsDelegate.acquireTailorGarment(it, itemId, useMaterials) }
 
     fun crackGeode(slotIndex: Int) {
         synchronized(stateLock) {
             val active = _uiState.value as? GameUiState.Active ?: return
-            val (outcome, fee) = socialDelegate.crackGeode(active.snapshot, slotIndex) ?: return
+            val (outcome, fee) = actionsDelegate.crackGeode(active.snapshot, slotIndex) ?: return
             applyOutcome(outcome)
             if (fee > 0) recordCloudLedger("GEODE_CRACK", -fee, "Crack Geode")
         }
     }
 
-    fun startEggHunt() = withOutcome { socialDelegate.startEggHunt(it) }
-    fun submitLuauSoup(slotIndex: Int) = withOutcome { socialDelegate.submitLuauSoup(it, slotIndex) }
-    fun addFairEntry(slotIndex: Int) = withOutcome { socialDelegate.addFairEntry(it, slotIndex) }
-    fun returnFairEntries() = updateActive { socialDelegate.returnFairEntries(it) }
-    fun judgeFair() = withOutcome { socialDelegate.judgeFair(it) }
-    fun sendWinterStarGift(slotIndex: Int) = withOutcome { socialDelegate.sendWinterStarGift(it, slotIndex) }
-    fun redeemFestivalPrize(itemId: String, qty: Int, tokenCost: Int) = withOutcome { socialDelegate.redeemFestivalPrize(it, itemId, qty, tokenCost) }
+    fun startEggHunt() = withOutcome { actionsDelegate.startEggHunt(it) }
+    fun submitLuauSoup(slotIndex: Int) = withOutcome { actionsDelegate.submitLuauSoup(it, slotIndex) }
+    fun addFairEntry(slotIndex: Int) = withOutcome { actionsDelegate.addFairEntry(it, slotIndex) }
+    fun returnFairEntries() = updateActive { actionsDelegate.returnFairEntries(it) }
+    fun judgeFair() = withOutcome { actionsDelegate.judgeFair(it) }
+    fun sendWinterStarGift(slotIndex: Int) = withOutcome { actionsDelegate.sendWinterStarGift(it, slotIndex) }
+    fun redeemFestivalPrize(itemId: String, qty: Int, tokenCost: Int) = withOutcome { actionsDelegate.redeemFestivalPrize(it, itemId, qty, tokenCost) }
+
+    private inline fun applyViewAction(block: (GameStateSnapshot) -> GameActionsDelegate.ViewActionResult?) {
+        synchronized(stateLock) {
+            val active = _uiState.value as? GameUiState.Active ?: return
+            val res = block(active.snapshot) ?: return
+            if (res.bannerSec > 0f) bannerClearTimer = res.bannerSec
+            _uiState.value = GameUiState.Active(res.snapshot)
+            if (res.syncCloud || isGuestMode) syncCloudAsync(res.snapshot)
+            res.ledgerType?.let { recordCloudLedger(it, res.ledgerDelta, res.ledgerNote) }
+        }
+    }
+
+    private inline fun applyShopResult(syncCloud: Boolean = false, block: (GameStateSnapshot) -> ShopCoordinator.ShopResult?) {
+        synchronized(stateLock) {
+            val active = _uiState.value as? GameUiState.Active ?: return
+            val res = block(active.snapshot) ?: return
+            bannerClearTimer = 2.6f
+            _uiState.value = GameUiState.Active(res.snapshot)
+            if (res.success) {
+                audioEngine.playCue(AudioCue.COIN_TRADE, withHaptic = true)
+                if (syncCloud || isGuestMode) syncCloudAsync(res.snapshot)
+                res.ledgerType?.let { recordCloudLedger(it, res.ledgerDelta, res.ledgerNote) }
+            }
+        }
+    }
 
     private inline fun withOutcome(block: (GameStateSnapshot) -> ActionOutcome?) {
         synchronized(stateLock) {
@@ -458,9 +364,7 @@ class GameViewModel(
             bannerClearTimer = tx.bannerSec
             _uiState.value = GameUiState.Active(tx.snapshot)
             if (tx.syncCloud || isGuestMode) syncCloudAsync(tx.snapshot)
-            tx.ledgerType?.let { type ->
-                recordCloudLedger(type, tx.ledgerDelta, tx.ledgerNote)
-            }
+            tx.ledgerType?.let { recordCloudLedger(it, tx.ledgerDelta, tx.ledgerNote) }
         }
     }
 
@@ -490,6 +394,11 @@ class GameViewModel(
         }
     }
 
+    override fun onCleared() {
+        tickCoordinator.release()
+        super.onCleared()
+    }
+
     private fun recordCloudLedger(txType: String, amountGold: Int, summary: String) {
         if (isGuestMode || repository == null) return
         viewModelScope.launch { repository.recordTransaction(currentUserId, txType, amountGold, summary) }
@@ -503,7 +412,10 @@ class GameViewModel(
         }
         if (outcome.openPortalTarget != null) { travelToZone(ZoneId.fromRaw(outcome.openPortalTarget)); return }
         if (outcome.descendFloor != null) { enterCavernFloor(outcome.descendFloor); return }
-        if (outcome.triggerSwing) onTriggerSwing?.invoke()
+        if (outcome.triggerSwing) {
+            val isSword = outcome.snapshot.selectedItemDef?.toolType == ToolType.WEAPON
+            onTriggerSwing?.invoke(isSword)
+        }
         outcome.cues.forEach { (cue, haptic) -> audioEngine.playCue(cue, withHaptic = haptic) }
         outcome.spatialCue?.let { (cue, wx, wz) ->
             val s = outcome.snapshot
@@ -526,11 +438,8 @@ class GameViewModel(
     private fun syncCloudAsync(snapshot: GameStateSnapshot) {
         updateActive { it.copy(isSyncingCloud = true) }
         viewModelScope.launch {
-            val res = if (isGuestMode || repository == null) {
-                localRepository.saveSnapshot(snapshot)
-            } else {
-                repository.saveSnapshot(currentUserId, snapshot)
-            }
+            val res = if (isGuestMode || repository == null) localRepository.saveSnapshot(snapshot)
+            else repository.saveSnapshot(currentUserId, snapshot)
             updateActive {
                 it.copy(
                     isSyncingCloud = false,

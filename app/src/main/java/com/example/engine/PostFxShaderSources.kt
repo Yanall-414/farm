@@ -138,8 +138,52 @@ vec3 acesFilm(vec3 x) {
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
+float luma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+// Fast single-pass FXAA directional edge smoothing tuned for mobile GPU
+vec3 sampleHdrFxaa(vec2 uv, vec2 px) {
+    vec3 rgbM  = texture(uHdrTex, uv).rgb;
+    vec3 rgbNW = texture(uHdrTex, uv + vec2(-px.x, -px.y)).rgb;
+    vec3 rgbNE = texture(uHdrTex, uv + vec2( px.x, -px.y)).rgb;
+    vec3 rgbSW = texture(uHdrTex, uv + vec2(-px.x,  px.y)).rgb;
+    vec3 rgbSE = texture(uHdrTex, uv + vec2( px.x,  px.y)).rgb;
+
+    float lM  = luma(rgbM);
+    float lNW = luma(rgbNW);
+    float lNE = luma(rgbNE);
+    float lSW = luma(rgbSW);
+    float lSE = luma(rgbSE);
+
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    float contrast = lMax - lMin;
+    if (contrast < max(0.05, lMax * 0.12)) {
+        return rgbM;
+    }
+
+    vec2 dir;
+    dir.x = -((lNW + lNE) - (lSW + lSE));
+    dir.y =  ((lNW + lSW) - (lNE + lSE));
+    float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpDirMin, vec2(-4.0), vec2(4.0)) * px;
+
+    vec3 rgbA = 0.5 * (
+        texture(uHdrTex, uv + dir * (1.0 / 3.0 - 0.5)).rgb +
+        texture(uHdrTex, uv + dir * (2.0 / 3.0 - 0.5)).rgb
+    );
+    vec3 rgbB = rgbA * 0.5 + 0.25 * (
+        texture(uHdrTex, uv + dir * -0.5).rgb +
+        texture(uHdrTex, uv + dir *  0.5).rgb
+    );
+    float lB = luma(rgbB);
+    return (lB < lMin || lB > lMax) ? rgbA : rgbB;
+}
+
 void main() {
-    vec3 col = texture(uHdrTex, vUv).rgb;
+    vec3 col = sampleHdrFxaa(vUv, uTexelSize);
 
     if (uDehydrationBlur > 0.01) {
         vec2 off = uTexelSize * (2.5 * uDehydrationBlur);
